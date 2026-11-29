@@ -13,6 +13,23 @@ from typing import Any
 
 
 COMPOSER_PREFIX = r"^\s*┃\s+(?:Build|Plan)(?: auto)?\s+·\s+"
+VERSION_BAR = re.compile(r"(?P<indent> *)[~/].+\s+\d+\.\d+\.\d+\s*$")
+
+
+def _version_bar(pane: str) -> str:
+    rows = pane.rstrip().splitlines()
+    for index in range(len(rows) - 1, max(-1, len(rows) - 4), -1):
+        match = VERSION_BAR.fullmatch(rows[index])
+        if not match:
+            continue
+        # OpenCode wraps the left path/branch column independently of the
+        # version at the right. Only accept continuations in the same gutter.
+        if index < len(rows) - 1 and not match["indent"]:
+            continue
+        continuation = re.escape(match["indent"]) + r"[\w./~+@=,-]+ *"
+        if all(re.fullmatch(continuation, row) for row in rows[index + 1 :]):
+            return rows[index].strip()
+    return ""
 
 
 def _footer(pane: str) -> str:
@@ -37,11 +54,12 @@ def _footer(pane: str) -> str:
     if re.match(r"^(?:BUILD|PLAN)\b", tail) and "ctrl+p" in tail:
         return tail
     if (
-        re.match(r"^(?:/|~).+", tail)
-        and ("ctrl+p commands" in tail or re.search(r"\s\d+\.\d+\.\d+\s*$", tail))
-    ) or (
-        "ctrl+p commands" in tail
-        and re.search(r"\besc\s+(?:again to\s+)?interrupt\b", tail)
+        _version_bar(pane)
+        or (tail.startswith(("/", "~")) and "ctrl+p commands" in tail)
+        or (
+            "ctrl+p commands" in tail
+            and re.search(r"\besc\s+(?:again to\s+)?interrupt\b", tail)
+        )
     ):
         for line in reversed(lines[-16:]):
             if re.match(COMPOSER_PREFIX, line):
@@ -115,12 +133,8 @@ def interactive_panel(pane: str) -> tuple[str, str] | None:
     composer = _footer(pane)
     # In a new session the floating picker can cover the entire composer.
     # The native path/version bar still anchors the dialog to the live pane.
-    version_bar = (
-        nonempty[-1].strip()
-        if nonempty and re.fullmatch(r"[~/].+\s{2,}\d+\.\d+\.\d+", nonempty[-1].strip())
-        else ""
-    )
-    if not (composer or version_bar):
+    footer = composer or _version_bar(pane)
+    if not footer:
         return None
     for index, line in enumerate(lines):
         variant_title = re.search(r"\bSelect variant\s+esc\s*$", line)
@@ -128,7 +142,6 @@ def interactive_panel(pane: str) -> tuple[str, str] | None:
             # Old user/tool blocks can start with ┃ to the LEFT of this
             # floating dialog. They do not end the dialog: crop that margin
             # and stop at the visible composer or its path/version bar.
-            footer = composer or version_bar
             end = next(
                 (
                     i

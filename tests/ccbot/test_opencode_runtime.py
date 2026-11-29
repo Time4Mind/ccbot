@@ -68,6 +68,44 @@ def test_fresh_composer_without_tip_above_the_version_bar():
     assert not is_ready(pane + "\nuser@host %")
 
 
+WRAPPED_VERSION_BAR = """\
+  ~/pet_projects/ccbot:fix/manual-request-retry-     ⊙ 1 MCP /status    1.19.5
+  20264
+"""
+WRAPPED_COMPOSER = (
+    """\
+   ┃
+   ┃  Ask anything… "What is the tech stack of this project?"
+   ┃
+   ┃  Build auto · GPT-6.2 Sol OpenAI · high
+   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                   tab agents  ctrl+p commands
+           ● Tip Comment /oc on PR code lines for targeted code reviews
+"""
+    + WRAPPED_VERSION_BAR
+)
+
+
+@pytest.mark.asyncio
+async def test_startup_recognizes_open_code_in_an_80_column_pane():
+    from ccbot.opencode_runtime import wait_ready
+
+    async def capture() -> str:
+        return WRAPPED_COMPOSER
+
+    assert await wait_ready(capture, timeout=0.2)
+    assert not is_ready(WRAPPED_COMPOSER + "\nuser@host %")
+    # A shell prompt after an old frame is not a continuation of the left column.
+    assert not is_ready(WRAPPED_COMPOSER + "\nready")
+
+
+def test_wrapped_version_bar_still_exposes_a_picker_over_the_composer():
+    pane = MODELS + WRAPPED_COMPOSER[WRAPPED_COMPOSER.index("   ╹") :]
+    panel = extract_interactive_content(pane)
+    assert panel and panel.name == "Settings"
+    assert not is_ready(MODELS + WRAPPED_COMPOSER)
+
+
 def test_resumed_opencode_composer_uses_usage_footer_instead_of_version():
     from ccbot.opencode_runtime import composer_identity
 

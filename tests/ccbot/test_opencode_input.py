@@ -979,3 +979,48 @@ async def test_fifo_distinguishes_refusal_from_uncertain_paste(
         assert actions[2].count("paste-buffer") == actions[2].count("send-keys") == 1
     finally:
         await shutdown_inbound_queues()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["/model", "/models", "/variants"])
+@pytest.mark.parametrize("already_open", [False, True])
+async def test_picker_replaces_dirty_input_instead_of_submitting_it(
+    monkeypatch, command, already_open
+):
+    from ccbot import opencode_input
+
+    draft = "old draft\nsecond line"
+    opened = already_open
+    submitted = []
+    keys = []
+    panel = (
+        "              Select model                                     esc\n              /models/models\n              Connect provider ctrl+a  Favorite ctrl+f\n"
+        + IDLE
+    )
+
+    async def capture(window):
+        return panel if opened else IDLE
+
+    async def control(window, *sequence):
+        nonlocal draft, opened
+        keys.extend(sequence)
+        if sequence == ("Escape",):
+            opened = False
+        elif sequence == ("End", "S-Home", "BSpace"):
+            draft = ""
+        return True
+
+    async def send(begin):
+        assert begin()
+        assert not opened, "command was pasted into a selector search"
+        submitted.append(draft + command)
+        return True
+
+    monkeypatch.setattr(opencode_input, "_capture", capture)
+    monkeypatch.setattr(tmux_input_transport, "send_control_keys", control)
+    monkeypatch.setattr(
+        tmux_input_transport, "zcode_process_is_running", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(opencode_input, "READY_TIMEOUT", 0.02)
+    assert await opencode_input.submit("@7", command, send)
+    assert submitted == [command]

@@ -634,3 +634,36 @@ async def test_reopened_mode_buttons_mark_actual_medium_after_provider(native_pi
     content, name = await p.prepare_picker(42, sess, panel[1], panel[0])
     kb = p.keyboard(42, sess.window_id, content, name)
     assert any(b.text == "✓ medium" for row in kb.inline_keyboard for b in row)
+
+
+@pytest.mark.asyncio
+async def test_named_buttons_replace_search_with_cursor_in_middle(
+    native_picker, monkeypatch
+):
+    p, native, sess, interactive = native_picker
+    at_end = False
+    original_key = native.key
+
+    async def key(target, value):
+        nonlocal at_end
+        if value == "End":
+            at_end = True
+        if value == "C-u" and not at_end:
+            native.filter = "trailing garbage"
+            return True
+        return await original_key(target, value)
+
+    async def text(target, value):
+        native.filter += value
+        native.focus = 0
+
+    monkeypatch.setattr(p, "send_session_key", key)
+    monkeypatch.setattr(p, "_text", text)
+    native.filter = "old search"
+    await named_callback(p, native, sess, interactive, "GPT-6.1 Sol")
+    assert native.model.name == "GPT-6.1 Sol"
+    at_end = False
+    native.filter = "old effort search"
+    await named_callback(p, native, sess, interactive, "high")
+    assert native.mode == "high"
+    assert native.submitted_prompts == []

@@ -333,6 +333,7 @@ async def choose(picker: Picker, sess: Session, index: int, token: str) -> str:
                 raise ValueError(
                     "Название модели неоднозначно между провайдерами; выбор не отправлен."
                 )
+            await _key(sess, "End")
             await _key(sess, "C-u")
             await _text(sess, label)
             labels = (

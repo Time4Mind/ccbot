@@ -517,6 +517,9 @@ async def forward_command_handler(
         wid,
         update.message,
         wait_until_clear=pinned_wid is not None,
+        replace_native_picker=bool(
+            picker_command and sess is not None and sess.backend == "opencode"
+        ),
     ):
         return False
     from ..input_recovery import submit_input

@@ -42,6 +42,7 @@ async def _intercept_if_pending_ui(
     wasnt_sent_notice: str | None = None,
     *,
     wait_until_clear: bool = False,
+    replace_native_picker: bool = False,
 ) -> bool:
     """Surface a pending prompt before it can consume ordinary input."""
     from ..input_recovery import input_recovery
@@ -67,6 +68,12 @@ async def _intercept_if_pending_ui(
         if switching(session_manager.find_session_by_window(wid)):
             await asyncio.sleep(0.05)
             continue
+        if replace_native_picker:
+            from ..opencode_runtime import interactive_panel
+
+            panel = interactive_panel(pane_text or "")
+            if panel and panel[0] in {"Settings", "OpenCodeVariant"}:
+                return False
         if not pane_text or not is_interactive_ui(pane_text):
             if surfaced and wait_until_clear:
                 logger.info(

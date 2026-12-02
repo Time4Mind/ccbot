@@ -137,7 +137,7 @@ def interactive_panel(pane: str) -> tuple[str, str] | None:
     if not footer:
         return None
     for index, line in enumerate(lines):
-        variant_title = re.search(r"\bSelect variant\s+esc\s*$", line)
+        variant_title = re.search(r"\bSelect variant(?P<gap>\s+)esc\b", line)
         if variant_title is not None:
             # Old user/tool blocks can start with ┃ to the LEFT of this
             # floating dialog. They do not end the dialog: crop that margin
@@ -151,10 +151,11 @@ def interactive_panel(pane: str) -> tuple[str, str] | None:
                 len(lines),
             )
             left = max(0, variant_title.start() - 2)
+            right = variant_title.end() + 2 if len(variant_title["gap"]) > 1 else None
             return "OpenCodeVariant", "\n".join(
-                row[left:] for row in lines[index:end]
+                row[left:right].rstrip() for row in lines[index:end]
             ).strip()
-        model_title = re.search(r"\bSelect model\s+esc\s*$", line)
+        model_title = re.search(r"\bSelect model(?P<gap>\s+)esc\b", line)
         if model_title is not None:
             for end in range(index + 1, len(lines)):
                 if re.search(
@@ -162,8 +163,11 @@ def interactive_panel(pane: str) -> tuple[str, str] | None:
                 ):
                     # Floating dialogs leave old TUI text to their left.
                     left = max(0, model_title.start() - 2)
+                    right = (
+                        model_title.end() + 2 if len(model_title["gap"]) > 1 else None
+                    )
                     return "Settings", "\n".join(
-                        row[left:] for row in lines[index : end + 1]
+                        row[left:right].rstrip() for row in lines[index : end + 1]
                     )
     return None
 

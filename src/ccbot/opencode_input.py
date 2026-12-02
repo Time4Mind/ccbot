@@ -10,7 +10,7 @@ import time
 from weakref import WeakValueDictionary
 from typing import TYPE_CHECKING
 
-from .opencode_runtime import composer_is_available, is_ready
+from .opencode_runtime import composer_is_available, interactive_panel, is_ready
 from .opencode_receipt import bind_pending_checkpoint, native_checkpoint, received
 
 if TYPE_CHECKING:
@@ -71,10 +71,11 @@ async def submit(
 ) -> bool:
     """Wait without holding navigation locks; never retype uncertain input."""
     from .input_recovery import input_recovery
-    from .tmux_input_transport import zcode_process_is_running
+    from .tmux_input_transport import send_control_keys, zcode_process_is_running
 
     request = _submission_phase(window, waiting=True)
     command = text.lstrip().startswith("/")
+    picker = text.strip() in {"/model", "/models", "/variants"}
     # OpenCode accepts normal follow-ups while its current run is working.
     input_ready = is_ready if command else composer_is_available
     # Only the local inbound FIFO owns a durable request it can safely keep.
@@ -91,7 +92,15 @@ async def submit(
                 or input_recovery.source(request) is None
             ):
                 return False
-            if input_ready(await _capture(window)):
+            pane = await _capture(window)
+            panel = interactive_panel(pane) if picker else None
+            if panel and panel[0] in {"Settings", "OpenCodeVariant"}:
+                # Re-enter from the composer; never paste a command into search.
+                if not await zcode_process_is_running(window, backend="opencode"):
+                    return False
+                if not await send_control_keys(window, "Escape"):
+                    return False
+            elif input_ready(pane):
                 break
             if (deadline is not None and time.monotonic() >= deadline) or (
                 not await zcode_process_is_running(window, backend="opencode")
@@ -136,6 +145,13 @@ async def submit(
             return True
 
         try:
+            if picker:
+                if not await zcode_process_is_running(window, backend="opencode"):
+                    return False
+                # End/Home address the entire OpenCode input buffer, including
+                # multiline drafts. Selection removes text on either cursor side.
+                if not await send_control_keys(window, "End", "S-Home", "BSpace"):
+                    return False
             if not await send(begin_paste):
                 return False
         except PasteNotSent:

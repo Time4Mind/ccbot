@@ -44,3 +44,34 @@ async def test_variant_is_surfaced_and_never_automatically_answered(monkeypatch)
     )
     assert keyboard.await_args.args[-1] == "OpenCodeVariant"
     key.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_explicit_picker_command_can_replace_an_open_variant(monkeypatch):
+    from ccbot.bot import messages
+
+    sess = SimpleNamespace(id="oc", backend="opencode", window_id="@5")
+    monkeypatch.setattr(
+        messages,
+        "session_manager",
+        SimpleNamespace(
+            find_session_by_window=lambda _: sess,
+            get_active_session=lambda _: sess,
+        ),
+    )
+    monkeypatch.setattr(
+        messages,
+        "tmux_manager",
+        SimpleNamespace(
+            find_window_by_id=AsyncMock(return_value=SimpleNamespace(window_id="@5")),
+            capture_pane=AsyncMock(return_value=VARIANT),
+        ),
+    )
+    assert not await messages._intercept_if_pending_ui(
+        AsyncMock(),
+        42,
+        "@5",
+        SimpleNamespace(),
+        wait_until_clear=True,
+        replace_native_picker=True,
+    )

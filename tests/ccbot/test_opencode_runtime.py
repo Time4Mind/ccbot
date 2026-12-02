@@ -652,3 +652,23 @@ def test_auto_mode_accepts_input_and_preserves_model_and_effort(agent):
     ) == ("GPT-6.2 Sol", "high")
     assert not is_ready(busy) and composer_is_available(busy) and status_line(busy)
     assert not is_ready(idle + "\nuser@host %")
+
+
+@pytest.mark.parametrize(
+    "title,name", [("Select model", "Settings"), ("Select variant", "OpenCodeVariant")]
+)
+def test_floating_picker_crops_history_on_both_sides(title, name):
+    pane = (
+        f"old history   {title:<47}esc    BACKGROUND\n"
+        "old history   Search                                            BACKGROUND\n"
+        "old history   medium                                            BACKGROUND\n"
+        "old history   Connect provider ctrl+a  Favorite ctrl+f           BACKGROUND\n"
+        "  ┃  Build · GPT-6 Luna OpenAI\n"
+        "  /tmp/lab ctrl+p commands\n"
+    )
+    panel = extract_interactive_content(pane)
+    assert panel is not None and panel.name == name
+    assert "BACKGROUND" not in panel.content
+    assert "old history" not in panel.content
+    assert "medium" in panel.content
+    assert not is_ready(pane)

@@ -265,16 +265,22 @@ def _choice_from_row(row: str) -> str:
     )
 
 
-def _filtered_first(content: str, labels: tuple[str, ...], expected: str) -> bool:
+def _filtered_choices(
+    content: str, labels: tuple[str, ...], expected: str, headings: set[str]
+) -> list[str]:
     # The first nonempty row after the title is the search input, not an option.
-    rows = [x.strip().lstrip("●◉›> ") for x in content.splitlines() if x.strip()]
-    if len(rows) < 2 or rows[1] != expected:
-        return False
+    rows = [row for row in content.splitlines() if row.strip()]
+    if len(rows) < 2 or rows[1].strip() != expected:
+        return []
+    choices = []
     for row in rows[2:]:
         title = _choice_from_row(row)
         if title in labels:
-            return title == expected
-    return False
+            choices.append(title)
+        elif title.casefold() not in headings:
+            # An unknown row might be selectable. Don't count past it.
+            break
+    return choices if choices.count(expected) == 1 else []
 
 
 def model_identity(
@@ -327,6 +333,7 @@ async def choose(picker: Picker, sess: Session, index: int, token: str) -> str:
                 raise ValueError(
                     "Название модели неоднозначно между провайдерами; выбор не отправлен."
                 )
+            await _key(sess, "End")
             await _key(sess, "C-u")
             await _text(sess, label)
             labels = (
@@ -334,15 +341,35 @@ async def choose(picker: Picker, sess: Session, index: int, token: str) -> str:
                 if picker.phase == "model"
                 else picker.labels
             )
-            await _wait(
-                sess,
-                lambda p: bool(
-                    (v := interactive_panel(p))
-                    and v[0] == expected_panel
-                    and _filtered_first(v[1], labels, label)
-                ),
+            headings = (
+                {"recent", "favorites", *(m.provider.casefold() for m in picker.models)}
+                if picker.phase == "model"
+                else set()
             )
+
+            def choices_in(p: str) -> list[str]:
+                panel = interactive_panel(p)
+                if panel is not None and panel[0] == expected_panel:
+                    return _filtered_choices(panel[1], labels, label, headings)
+                return []
+
+            pane = await _wait(sess, lambda p: bool(choices_in(p)))
+            choices = choices_in(pane)
+            offset = choices.index(label)
             await _key(sess, "Home")
+            for _ in range(offset):
+                await _key(sess, "Down")
+            visible = choices_in(await capture_session_pane(sess))
+            # Down can scroll off leading rows. Accept only a forward scroll
+            # with the same overlapping order, not a new order or dialog.
+            dropped = offset - visible.index(label) if visible else -1
+            overlap = min(len(choices) - dropped, len(visible))
+            if (
+                dropped < 0
+                or visible[:overlap] != choices[dropped : dropped + overlap]
+                or set(choices[:dropped]).intersection(visible)
+            ):
+                raise ValueError("OpenCode choices changed; reopen /model")
             await _key(sess, "Enter")
             if picker.phase == "model":
                 model = picker.models[index]

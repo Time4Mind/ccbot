@@ -160,18 +160,25 @@ class NativePicker:
         self.automatic_variant = automatic_variant
         self.hide_variant_composer = False
         self.submitted_prompts = []
+        self.model_results = {}
+        self.focus = 0
+
+    def matching_models(self):
+        if self.filter in self.model_results:
+            return self.model_results[self.filter]
+        return tuple(
+            m.name for m in self.models if self.filter.lower() in m.name.lower()
+        )
 
     async def capture(self, _sess):
         footer = f"\n┃\n┃ Build · {self.model.name} OpenAI{' · ' + self.mode if self.mode != 'default' else ''}\n/tmp/lab ctrl+p commands"
         if self.dialog == "model":
-            labels = [
-                m.name for m in self.models if self.filter.lower() in m.name.lower()
-            ]
+            labels = self.matching_models()
             return (
                 "Select model esc\n"
                 + (self.filter or "Search")
                 + "\nOpenAI\n"
-                + "\n".join(labels)
+                + "\n".join(f"{label}  OpenAI" for label in labels)
                 + "\nConnect provider ctrl+a"
                 + footer
             )
@@ -196,16 +203,22 @@ class NativePicker:
 
     async def text(self, _sess, text):
         self.filter = text
+        self.focus = 0
 
     async def key(self, _sess, key):
         if key == "C-u":
             self.filter = ""
+        if self.dialog == "model" and key == "Home":
+            self.focus = 0
+        if self.dialog == "model" and key == "Down":
+            self.focus += 1
         if key == "Escape":
             self.dialog = ""
             self.filter = ""
         if key == "Enter":
             if self.dialog == "model":
-                self.model = next(m for m in self.models if self.filter == m.name)
+                focused = self.matching_models()[self.focus]
+                self.model = next(m for m in self.models if focused == m.name)
                 self.dialog = "variant" if self.automatic_variant else ""
                 self.filter = ""
             elif self.dialog == "variant":
@@ -250,7 +263,7 @@ def native_picker(monkeypatch):
     p._pickers.clear()
 
 
-async def named_callback(p, native, sess, interactive, label):
+async def named_callback(p, native, sess, interactive, label, *, error=None):
     panel = native.dialog
     pane = await native.capture(sess)
     from ccbot.opencode_runtime import interactive_panel
@@ -266,10 +279,13 @@ async def named_callback(p, native, sess, interactive, label):
     assert await interactive.handle(
         query, SimpleNamespace(bot=bot), SimpleNamespace(id=42)
     )
-    assert not bot.send_message.await_args_list, (
-        panel,
-        bot.send_message.await_args_list,
-    )
+    if error is None:
+        assert not bot.send_message.await_args_list, (
+            panel,
+            bot.send_message.await_args_list,
+        )
+    else:
+        bot.send_message.assert_awaited_once_with(chat_id=42, text=error)
     return button.callback_data
 
 
@@ -284,6 +300,80 @@ async def test_model_selection_is_verified_when_variant_hides_composer(native_pi
 
     assert (native.model.id, native.mode) == ("gpt-6.1-terra", "high")
     assert not native.submitted_prompts
+
+
+@pytest.mark.asyncio
+async def test_exact_model_below_fuzzy_matches_is_selected(native_picker, monkeypatch):
+    from ccbot.opencode_catalogue import ModelChoice
+
+    p, native, sess, interactive = native_picker
+    native.models += (
+        ModelChoice("openai", "gpt-6.2-astra", "GPT-6.2 Astra", ("high",)),
+        ModelChoice("openai", "gpt-6.2-astra-fast", "GPT-6.2 Astra Fast", ("high",)),
+        ModelChoice("openai", "gpt-6-astra", "GPT-6 Astra", ("high",)),
+    )
+    native.model_results["GPT-6 Astra"] = (
+        "GPT-6.2 Astra",
+        "GPT-6.2 Astra Fast",
+        "GPT-6 Astra",
+    )
+    monkeypatch.setattr(p, "load_catalogue", AsyncMock(return_value=native.models))
+
+    await named_callback(p, native, sess, interactive, "GPT-6 Astra · openai")
+    await named_callback(p, native, sess, interactive, "high")
+
+    assert (native.model.id, native.mode) == ("gpt-6-astra", "high")
+    assert native.submitted_prompts == []
+
+
+@pytest.mark.asyncio
+async def test_reordered_native_results_do_not_commit_a_different_model(
+    native_picker, monkeypatch
+):
+    p, native, sess, interactive = native_picker
+    native.model_results["GPT-6.1 Terra"] = ("GPT-6.1 Sol", "GPT-6.1 Terra")
+
+    async def reorder_on_down(session, key):
+        sent = await native.key(session, key)
+        if key == "Down":
+            native.model_results["GPT-6.1 Terra"] = ("GPT-6.1 Terra", "GPT-6.1 Sol")
+        return sent
+
+    monkeypatch.setattr(p, "send_session_key", reorder_on_down)
+
+    await named_callback(
+        p,
+        native,
+        sess,
+        interactive,
+        "GPT-6.1 Terra · openai",
+        error="OpenCode choices changed; reopen /model",
+    )
+    assert native.model.id == "gpt-6-luna" and native.dialog == "model"
+    assert native.submitted_prompts == []
+
+
+@pytest.mark.asyncio
+async def test_exact_model_is_selected_when_native_list_scrolls(
+    native_picker, monkeypatch
+):
+    p, native, sess, interactive = native_picker
+    native.model_results["GPT-6.1 Terra"] = (
+        "GPT-6 Luna",
+        "GPT-6.1 Sol",
+        "GPT-6.1 Terra",
+    )
+    capture = native.capture
+
+    async def scrolled_pane(session):
+        pane = await capture(session)
+        if native.dialog == "model" and native.focus == 2:
+            return pane.replace("GPT-6 Luna  OpenAI\n", "")
+        return pane
+
+    monkeypatch.setattr(p, "capture_session_pane", scrolled_pane)
+    await named_callback(p, native, sess, interactive, "GPT-6.1 Terra · openai")
+    assert native.model.id == "gpt-6.1-terra" and native.dialog == "variant"
 
 
 @pytest.mark.asyncio
@@ -544,3 +634,36 @@ async def test_reopened_mode_buttons_mark_actual_medium_after_provider(native_pi
     content, name = await p.prepare_picker(42, sess, panel[1], panel[0])
     kb = p.keyboard(42, sess.window_id, content, name)
     assert any(b.text == "✓ medium" for row in kb.inline_keyboard for b in row)
+
+
+@pytest.mark.asyncio
+async def test_named_buttons_replace_search_with_cursor_in_middle(
+    native_picker, monkeypatch
+):
+    p, native, sess, interactive = native_picker
+    at_end = False
+    original_key = native.key
+
+    async def key(target, value):
+        nonlocal at_end
+        if value == "End":
+            at_end = True
+        if value == "C-u" and not at_end:
+            native.filter = "trailing garbage"
+            return True
+        return await original_key(target, value)
+
+    async def text(target, value):
+        native.filter += value
+        native.focus = 0
+
+    monkeypatch.setattr(p, "send_session_key", key)
+    monkeypatch.setattr(p, "_text", text)
+    native.filter = "old search"
+    await named_callback(p, native, sess, interactive, "GPT-6.1 Sol")
+    assert native.model.name == "GPT-6.1 Sol"
+    at_end = False
+    native.filter = "old effort search"
+    await named_callback(p, native, sess, interactive, "high")
+    assert native.mode == "high"
+    assert native.submitted_prompts == []

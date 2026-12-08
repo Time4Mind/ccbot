@@ -30,15 +30,9 @@ from . import tmux_input_transport
 from . import tmux_window as _tmux_window
 from .config import SENSITIVE_ENV_VARS, config
 from .tmux_control import TmuxControlClient
-from .tmux_process import kill_orphan_processes
+from .tmux_process import kill_orphan_processes, valid_agent_session_id
 
 logger = logging.getLogger(__name__)
-
-# Validate before passing to pgrep so we never inject arbitrary regex
-# into the command line. Claude and Codex session ids are UUIDs.
-_AGENT_SESSION_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-)
 
 _CODEX_TRUST_PROMPT = "Do you trust the contents of this directory?"
 _CODEX_TRUST_YES = "1. Yes, continue"
@@ -752,13 +746,7 @@ class TmuxManager:
     ) -> int:
         """SIGTERM surviving resume processes for this backend's exact session."""
         backend = backend.strip().lower()
-        if backend == "opencode":
-            from .opencode_store import SESSION_ID as session_pattern
-        elif backend == "zcode":
-            from .zcode_store import SESSION_ID as session_pattern
-        else:
-            session_pattern = _AGENT_SESSION_RE
-        if not session_pattern.fullmatch(agent_session_id):
+        if not valid_agent_session_id(agent_session_id, backend):
             logger.warning(
                 "kill_orphan_agent_processes: invalid session id %r, skipping",
                 agent_session_id,

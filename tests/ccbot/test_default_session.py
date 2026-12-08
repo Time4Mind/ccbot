@@ -437,3 +437,46 @@ async def test_reserve_returning_to_shell_during_startup_is_not_published(
     assert await default_session.ensure_default_session(SimpleNamespace(), 42) is None
     assert not session_manager.sessions
     create.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["opencode", "zcode"])
+async def test_reserve_waits_for_native_composer_before_exit_probe(
+    monkeypatch, tmp_path, backend
+):
+    """The launch shell has no child yet until native readiness completes."""
+    session_manager.user_settings[42] = {
+        "default_session_enabled": True,
+        "default_session_directory": str(tmp_path),
+        "default_session_backend": backend,
+        "enabled_backends": [backend],
+    }
+    ready = False
+
+    async def create(*args, wait_for_codex_ready=False, **kwargs):
+        nonlocal ready
+        if wait_for_codex_ready:
+            await asyncio.sleep(0)
+            ready = True
+        return True, "created", "project", "@new"
+
+    monkeypatch.setattr(default_session.tmux_manager, "create_window", create)
+    monkeypatch.setattr(
+        default_session.tmux_manager,
+        "find_window_by_id",
+        AsyncMock(
+            side_effect=lambda _: SimpleNamespace(
+                pane_current_command=backend if ready else "zsh"
+            )
+        ),
+    )
+    killed = AsyncMock()
+    monkeypatch.setattr(default_session.tmux_manager, "kill_window", killed)
+    monkeypatch.setattr(session_manager, "save_state", lambda: None)
+    monkeypatch.setattr(
+        session_manager, "mark_window_starting", lambda *_a, **_kw: None
+    )
+    reserve = await default_session.ensure_default_session(SimpleNamespace(), 42)
+    assert reserve is not None
+    assert reserve.window_id == "@new"
+    killed.assert_not_awaited()

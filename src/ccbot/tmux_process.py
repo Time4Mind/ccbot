@@ -7,8 +7,22 @@ historical monkeypatch seams while this leaf owns PID parsing and signalling.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
+
+
+def valid_agent_session_id(agent_session_id: str, backend: str) -> bool:
+    """Reject wrong backend IDs and regex syntax before constructing pgrep."""
+    if backend == "opencode":
+        from .opencode_store import SESSION_ID as session_pattern
+    elif backend == "zcode":
+        from .zcode_store import SESSION_ID as session_pattern
+    else:
+        session_pattern = re.compile(
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        )
+    return session_pattern.fullmatch(agent_session_id) is not None
 
 
 def kill_orphan_processes(
@@ -28,11 +42,11 @@ def kill_orphan_processes(
     if normalized_backend == "claude":
         pattern = f"claude.*--resume[ =]{agent_session_id}"
     elif normalized_backend == "zcode":
-        pattern = f"zcode.*--resume[ =]{agent_session_id}"
+        pattern = f"zcode.*--resume[ =]{agent_session_id}([ ]|$)"
     elif normalized_backend == "codex":
         pattern = f"codex.*resume[ ]+{agent_session_id}"
     elif normalized_backend == "opencode":
-        pattern = f"opencode.*--session[ =]{agent_session_id}"
+        pattern = f"opencode.*--session[ =]{agent_session_id}([ ]|$)"
     else:
         logger.warning(
             "kill_orphan_agent_processes: unsupported backend %r, skipping",

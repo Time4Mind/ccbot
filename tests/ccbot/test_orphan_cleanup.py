@@ -194,3 +194,62 @@ class TestDetectOrphanWindows:
             n = await detect_orphan_windows(mgr)  # type: ignore[arg-type]
         mock_list.assert_awaited_once()
         assert n == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "backend,session_id",
+    [
+        ("opencode", "ses_daeef1fd6ffeP3VjA1uXcJFWxd"),
+        ("zcode", "sess_550e8400-e29b-41d4-a716-446655440000"),
+    ],
+)
+async def test_native_session_id_cleans_only_exact_resume_process(backend, session_id):
+    import re
+    import signal
+
+    def matching_processes(argv, **kwargs):
+        pattern = argv[-1]
+        flag = "--session" if backend == "opencode" else "--resume"
+        candidates = {
+            99123: f"{backend} {flag} {session_id}",
+            99124: f"{backend} {flag} {session_id} -m model",
+            99125: f"{backend} {flag} {session_id}EXTRA",
+            99126: f"{backend} {flag} unrelated",
+        }
+        return _completed(
+            "\n".join(
+                str(pid) for pid, cmd in candidates.items() if re.search(pattern, cmd)
+            )
+        )
+
+    with (
+        patch("ccbot.tmux_manager.subprocess.run", side_effect=matching_processes),
+        patch("ccbot.tmux_manager.os.kill") as kill,
+    ):
+        assert await TmuxManager().kill_orphan_agent_processes(session_id, backend) == 2
+    assert kill.call_args_list == [
+        ((99123, signal.SIGTERM),),
+        ((99124, signal.SIGTERM),),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "backend,session_id",
+    [
+        ("opencode", "ses_.*"),
+        ("opencode", "ses_abc\n"),
+        ("opencode", "550e8400-e29b-41d4-a716-446655440000"),
+        ("codex", "ses_valid123"),
+        ("zcode", "sess_.*"),
+    ],
+)
+async def test_cleanup_rejects_wrong_backend_or_regex_id(backend, session_id):
+    with (
+        patch("ccbot.tmux_manager.subprocess.run") as run,
+        patch("ccbot.tmux_manager.os.kill") as kill,
+    ):
+        assert await TmuxManager().kill_orphan_agent_processes(session_id, backend) == 0
+    run.assert_not_called()
+    kill.assert_not_called()

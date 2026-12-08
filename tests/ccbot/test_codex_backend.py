@@ -1622,3 +1622,45 @@ async def test_tmux_start_failure_reports_window_rollback_failure(
     assert ok is False
     assert "agent launch failed" in message
     assert "window rollback failed" in message
+
+
+@pytest.mark.asyncio
+async def test_killing_starting_window_stops_watcher_without_failure_callback(
+    tmp_path, monkeypatch
+):
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+    failure = AsyncMock()
+    window = MagicMock(window_id="@startup")
+    session = MagicMock()
+    session.new_window.return_value = window
+    session.windows.get.return_value = window
+    mgr = TmuxManager()
+    monkeypatch.setattr(mgr, "get_or_create_session", lambda: session)
+    monkeypatch.setattr(mgr, "get_session", lambda: session)
+    monkeypatch.setattr(mgr, "find_window_by_name", AsyncMock(return_value=None))
+    monkeypatch.setattr(mgr, "_kill_grouped_session_for_window", lambda _: None)
+
+    async def watch(*_args, **_kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(mgr, "_watch_codex_startup_screens", watch)
+    ok, _, _, wid = await mgr.create_window(
+        str(tmp_path), backend="codex", on_startup_failure=failure
+    )
+    assert ok
+    await started.wait()
+    tasks = tuple(mgr._startup_tasks)
+    try:
+        assert await mgr.kill_window(wid)
+        assert stopped.is_set(), "Startup watcher survived deletion of its window"
+        window.kill.assert_called_once()
+        failure.assert_not_awaited()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

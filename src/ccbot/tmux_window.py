@@ -358,6 +358,14 @@ async def create_window(
                     created_pane, command=created_command
                 )
             except BaseException as startup_error:
+                if (
+                    isinstance(startup_error, asyncio.CancelledError)
+                    and manager._startup_tasks_by_window.get(result[3])
+                    is not asyncio.current_task()
+                ):
+                    # kill_window owns intentional deletion and has detached
+                    # this watcher. Do not report it as a failed startup.
+                    raise
                 if created_window is not None:
                     try:
                         await asyncio.to_thread(created_window.kill)

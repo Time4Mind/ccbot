@@ -666,6 +666,14 @@ class TmuxManager:
         id reattach to a confused leftover.
         """
 
+        # Detach first so cancellation cannot run the startup failure callback
+        # or race a second rollback against this intentional window deletion.
+        startup = self._startup_tasks_by_window.pop(window_id, None)
+        if startup is not None and startup is not asyncio.current_task():
+            if not startup.done():
+                startup.cancel()
+            await asyncio.gather(startup, return_exceptions=True)
+
         def _sync_kill() -> bool:
             session = self.get_session()
             if not session:
@@ -742,8 +750,15 @@ class TmuxManager:
     async def kill_orphan_agent_processes(
         self, agent_session_id: str, backend: str
     ) -> int:
-        """SIGTERM surviving Claude/Codex resume processes for this session."""
-        if not _AGENT_SESSION_RE.match(agent_session_id):
+        """SIGTERM surviving resume processes for this backend's exact session."""
+        backend = backend.strip().lower()
+        if backend == "opencode":
+            from .opencode_store import SESSION_ID as session_pattern
+        elif backend == "zcode":
+            from .zcode_store import SESSION_ID as session_pattern
+        else:
+            session_pattern = _AGENT_SESSION_RE
+        if not session_pattern.fullmatch(agent_session_id):
             logger.warning(
                 "kill_orphan_agent_processes: invalid session id %r, skipping",
                 agent_session_id,

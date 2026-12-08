@@ -28,11 +28,11 @@ def kill_orphan_processes(
     if normalized_backend == "claude":
         pattern = f"claude.*--resume[ =]{agent_session_id}"
     elif normalized_backend == "zcode":
-        pattern = f"zcode.*--resume[ =]{agent_session_id}"
+        pattern = f"zcode.*--resume[ =]{agent_session_id}([ ]|$)"
     elif normalized_backend == "codex":
         pattern = f"codex.*resume[ ]+{agent_session_id}"
     elif normalized_backend == "opencode":
-        pattern = f"opencode.*--session[ =]{agent_session_id}"
+        pattern = f"opencode.*--session[ =]{agent_session_id}([ ]|$)"
     else:
         logger.warning(
             "kill_orphan_agent_processes: unsupported backend %r, skipping",

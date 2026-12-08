@@ -186,7 +186,10 @@ async def ensure_default_session(bot: Any, user_id: int) -> Session | None:
             ) = await tmux_manager.create_window(
                 directory,
                 backend=backend,
-                wait_for_codex_ready=backend == "codex",
+                # The launch shell may still have no child immediately after
+                # send_keys. Publish only after the native startup gate for
+                # every backend that has one, before testing for an exit.
+                wait_for_codex_ready=backend in ("codex", "opencode", "zcode"),
             )
         except Exception as exc:
             success, message, window_id = False, type(exc).__name__, ""

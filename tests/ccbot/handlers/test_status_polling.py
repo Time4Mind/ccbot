@@ -757,7 +757,32 @@ async def test_status_tick_uses_one_window_snapshot_for_all_live_sessions():
     find_window.assert_not_awaited()
     assert update.await_count == 2
     assert [call.kwargs["window"] for call in update.await_args_list] == windows
-    save_state.assert_called_once_with()
+    save_state.assert_not_called()  # The status pass does not own archive checkpoints.
+
+
+@pytest.mark.asyncio
+async def test_archive_wait_does_not_block_status_and_stops_with_owner(monkeypatch):
+    from ccbot.handlers import status_polling
+
+    archiving = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def archive(*_args):
+        archiving.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    async def status(_bot):
+        await asyncio.wait_for(archiving.wait(), timeout=1.0)
+        assert not cancelled.is_set()
+
+    monkeypatch.setattr(status_polling.config, "allowed_users", {7})
+    monkeypatch.setattr(status_polling, "idle_archive_sweep", archive)
+    monkeypatch.setattr(status_polling, "_poll_terminal_status", status)
+    await status_polling.status_poll_loop(AsyncMock())
+    assert cancelled.is_set()
 
 
 @pytest.mark.asyncio

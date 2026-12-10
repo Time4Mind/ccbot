@@ -45,6 +45,7 @@ from .archive_blurb import (
     _truncate_at_word,
 )
 from .callback_data import CB_ARC_INSPECT, CB_ARC_PAGE
+from .archive_restore_plan import RestorePlanError, resolve_worker_restore
 from .cleanup import teardown_session_runtime
 
 logger = logging.getLogger(__name__)
@@ -487,44 +488,13 @@ async def restore_session(bot: Bot, user_id: int, sess: Session) -> tuple[bool, 
                 sess, "offline", f"Node is not connected: {sess.node_id}"
             )
         if not resume_session_id:
-            routing_id = sess.worker_session_id
-            if not routing_id:
-                return _remote_restore_error(
-                    sess,
-                    "missing_identity",
-                    "Remote archive has no worker or provider session id",
-                )
             try:
-                resolved = await remote_runtime.resolve_provider_session(
-                    sess.node_id, workdir, source_backend, routing_id
-                )
-            except Exception:
-                return _remote_restore_error(
-                    sess,
-                    "resolve_error",
-                    "Could not resolve the remote provider session",
-                )
-            if not resolved.get("ok", False):
-                reason = str(resolved.get("error_code", "unresolved_transcript"))
-                if reason == "ambiguous_transcript":
-                    return _remote_restore_error(
-                        sess,
-                        reason,
-                        "Several remote transcripts share this workdir; "
-                        "the exact archived session cannot be selected safely",
-                    )
-                return _remote_restore_error(
-                    sess, reason, "Remote transcript was not found on the worker"
-                )
-            resume_session_id = str(resolved.get("provider_session_id", "")) or None
-            if not resume_session_id:
-                return _remote_restore_error(
-                    sess,
-                    "missing_provider_id",
-                    "Worker returned no provider session id",
-                )
+                plan = await resolve_worker_restore(sess, remote_runtime, workdir)
+            except RestorePlanError as exc:
+                return _remote_restore_error(sess, exc.reason, str(exc))
+            resume_session_id = plan.session_id
             sess.claude_session_id = resume_session_id
-            sess.provider_transcript_path = str(resolved.get("transcript_path", ""))
+            sess.provider_transcript_path = plan.transcript_path
             session_manager.save_state()
     if cross_backend and sess.node_id == "local":
         from ..session_import import build_import_context, import_prompt

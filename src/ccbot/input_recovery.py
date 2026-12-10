@@ -15,12 +15,11 @@ from pathlib import Path
 import time
 from typing import Any, Awaitable, Callable
 
-from telegram import ReplyParameters
 from telegram.error import BadRequest, NetworkError, RetryAfter
 
 from .config import config
 from .input_manual_retry import remember_outcome
-from .input_notices import resolution
+from . import input_notices
 from .opencode_tls_retry import tls_retries
 from .opencode_receipt import recovered_receipt
 from .final_delivery import RETRY_DELAYS, before_submission
@@ -272,7 +271,7 @@ class InputRecovery:
             and previous in ("unknown", "awaiting_confirmation")
             and request.notice_id is not None
         ):
-            self.resolved_notices.append(resolution(request))
+            self.resolved_notices.append(input_notices.resolution(request))
         request.state = "delivered"
         request.confirmed = confirmed
         self.records.pop(request.id, None)
@@ -647,75 +646,7 @@ class InputRecovery:
         if request.state == "unknown" and self.records.get(request.id) is request:
             if self.reconcile_if_due(request):
                 return
-        if (
-            request.id not in self.records
-            or self.bot is None
-            or not request.notice
-            or request.notice_unknown
-            or request.notice_retry_at > self.clock()
-            or (request.media_deferred or request.startup_deferred)
-            and request.notice_id is not None
-        ):
-            return
-        from .telegram_rate_limit import background_telegram_request
-        from .input_notices import notice_text
-
-        rendered = notice_text(request)
-        self.save()
-        try:
-            with background_telegram_request():
-                if request.notice_id is not None:
-                    await self.bot.edit_message_text(
-                        chat_id=request.user_id,
-                        message_id=request.notice_id,
-                        text=rendered,
-                    )
-                else:
-                    request.notice_unknown = True
-                    self.save()
-                    message = await self.bot.send_message(
-                        chat_id=request.user_id,
-                        text=rendered,
-                        reply_parameters=ReplyParameters(
-                            message_id=request.message_id,
-                            allow_sending_without_reply=True,
-                        ),
-                        disable_notification=True,
-                    )
-                    request.notice_id = message.message_id
-                    if request.state == "delivered" and request.confirmed:
-                        self.resolved_notices.append(resolution(request))
-                    request.notice_unknown = False
-                    self.save()
-        except Exception as exc:
-            already_rendered = (
-                request.notice_id is not None
-                and isinstance(exc, BadRequest)
-                and "message is not modified" in str(exc).lower()
-            )
-            if not already_rendered:
-                request.notice_unknown = request.notice_id is None and (
-                    isinstance(exc, (NetworkError, TimeoutError))
-                    and not isinstance(exc, BadRequest)
-                    and not before_submission(exc)
-                )
-                request.notice_retry_at = self.clock() + self.retry_delay(
-                    request.notice_attempts, exc
-                )
-                request.notice_attempts += 1
-                self.changed(request)
-                return
-        if self.records.get(request.id) is not request:
-            return
-        if request.state == "failed" and not (
-            request.media_deferred or request.startup_deferred
-        ):
-            self.complete(request, confirmed=False)
-        elif request.media_deferred or request.startup_deferred:
-            self.save()
-        else:
-            request.notice = ""
-            self.save()
+        await input_notices.deliver_notice(self, request)
 
     async def feedback_loop(self, application: Any = None) -> None:
         from .bot.input_feedback import refresh_request_status
@@ -725,46 +656,11 @@ class InputRecovery:
             try:
                 if application is not None:
                     await composer_queue.resume_waiting(self, application, scheduled)
-                if (
-                    self.resolved_notices
-                    and self.bot is not None
-                    and self.clock() >= self._notice_resolution_retry_at
-                ):
-                    item = self.resolved_notices[0]
-                    resolved = False
-                    try:
-                        from .telegram_rate_limit import background_telegram_request
-
-                        from .input_notices import resolved_text
-
-                        with background_telegram_request():
-                            await self.bot.edit_message_text(
-                                chat_id=item["user_id"],
-                                message_id=item["notice_id"],
-                                text=resolved_text(item),
-                            )
-                        resolved = True
-                    except BadRequest as exc:
-                        resolved = (
-                            "message is not modified" in str(exc).lower()
-                            or "message to edit not found" in str(exc).lower()
-                        )
-                        if not resolved:
-                            self._notice_resolution_retry_at = self.clock() + 300.0
-                            logger.warning(
-                                "input_notice_resolution_retry error=%s",
-                                type(exc).__name__,
-                            )
-                    except Exception as exc:
-                        self._notice_resolution_retry_at = self.clock() + max(
-                            60.0, self.retry_delay(0, exc)
-                        )
-                        logger.warning(
-                            "input_notice_resolution_retry error=%s", type(exc).__name__
-                        )
-                    if resolved:
-                        self.resolved_notices.pop(0)
-                        self.save()
+                self._notice_resolution_retry_at = (
+                    await input_notices.resolve_next_notice(
+                        self, self._notice_resolution_retry_at
+                    )
+                )
                 for request in tuple(self.records.values()):
                     if request.state == "awaiting_confirmation":
                         self.check_confirmation(request)

@@ -391,10 +391,13 @@ async def _edit_card_content(
     )
 
     kind = carrier_kind(state)
-    rich_media_failed = False
-    removing_rich_pane = kind is CarrierKind.RICH_MEDIA and not _inline_screens_enabled(
-        user_id
+    media_action = _plan_card_media_edit(
+        kind,
+        screenshots=_inline_screens_enabled(user_id),
+        can_promote=config.rich_messages and _has_pane_target(sess),
     )
+    rich_media_failed = False
+    removing_rich_pane = media_action == "remove"
 
     # Rich-media card persists through IDLE. Only the explicit Screenshot
     # toggle removes it from the same carrier.
@@ -435,12 +438,7 @@ async def _edit_card_content(
     # A text carrier left by finalization is promoted back to rich media on
     # the next running turn. If capture/rich delivery is temporarily
     # unavailable, retain the text carrier and continue with text editing.
-    if (
-        not rich_media_failed
-        and _inline_screens_enabled(user_id)
-        and config.rich_messages
-        and _has_pane_target(sess)
-    ):
+    if media_action == "promote":
         promoted = await edit_rich_media_card(
             bot,
             user_id,
@@ -545,6 +543,15 @@ async def _edit_card_content(
 
 
 _PHOTO_EDIT_MIN_INTERVAL = 2.5  # seconds — per-session throttle on editMessageMedia
+
+
+def _plan_card_media_edit(
+    kind: CarrierKind, *, screenshots: bool, can_promote: bool
+) -> str:
+    """Choose the media operation from one carrier/setting snapshot."""
+    if kind is CarrierKind.RICH_MEDIA:
+        return "refresh" if screenshots else "remove"
+    return "promote" if screenshots and can_promote else "text"
 
 
 async def _deferred_edit(

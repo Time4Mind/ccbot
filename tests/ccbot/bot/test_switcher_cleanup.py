@@ -22,6 +22,42 @@ def isolated_cleanup_cache(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_old_session_link_does_not_replace_already_active_card(monkeypatch):
+    session = SimpleNamespace(
+        id="committee", name="committee transcripts", state="active", window_id="@7"
+    )
+    state = CardState(msg_id=28100)
+    monkeypatch.setattr(switcher.session_manager, "get_session", lambda _: session)
+    monkeypatch.setattr(
+        switcher.session_manager, "get_active_session", lambda _: session
+    )
+    monkeypatch.setattr(
+        switcher.session_manager, "get_card_msg", lambda _: state.msg_id
+    )
+    monkeypatch.setattr(switcher, "get_card_state", lambda *_: state)
+    handoff = AsyncMock()
+    monkeypatch.setattr(switcher, "activate_card_on_carrier", handoff)
+    monkeypatch.setattr(switcher, "paint_card_on_carrier", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        switcher.bg_status, "get_pending_interactive_ui", lambda *_: None
+    )
+    query = SimpleNamespace(
+        data=f"{switcher.CB_SW_USE}{session.id}",
+        message=SimpleNamespace(message_id=28097),
+        answer=AsyncMock(),
+    )
+    assert await switcher.handle(
+        query,
+        SimpleNamespace(bot=AsyncMock()),
+        SimpleNamespace(id=42),
+        previous_session=session,
+        route_selected=True,
+    )
+    query.answer.assert_awaited_once()
+    handoff.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_stale_orphan_keyboard_is_not_cleaned_twice(monkeypatch) -> None:
     bot = SimpleNamespace(edit_message_reply_markup=AsyncMock(return_value=True))
     monkeypatch.setattr(

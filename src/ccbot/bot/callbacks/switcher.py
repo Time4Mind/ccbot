@@ -140,6 +140,17 @@ async def handle(
             if route_selected
             else session_manager.get_active_session(user.id)
         )
+        if old_active is not None and old_active.id == target_id and query.message:
+            live_msg = get_card_state(user.id, sess).msg_id
+            if (
+                live_msg is not None
+                and live_msg == session_manager.get_card_msg(user.id)
+                and query.message.message_id != live_msg
+            ):
+                # A retained answer or notification can link to the current
+                # session. It must not replace its live controls.
+                await query.answer("already active")
+                return True
         if not bg_status.acknowledge_manual_check(user.id, target_id):
             if (
                 old_active is not None

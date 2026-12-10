@@ -30,7 +30,9 @@ async def send_to_remote_session(
     )
     if runtime is None or not routing_id:
         return False, "Remote node session is not available"
-    result = await runtime.send_text(node_id, routing_id, text)
+    from .node_input_recovery import send_node_input
+
+    result = await send_node_input(runtime, node, session, routing_id, text)
     if result.get("ok", True):
         return True, f"Sent to {display}"
     return False, str(result.get("error", "Failed to send to remote node"))

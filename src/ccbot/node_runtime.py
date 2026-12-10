@@ -22,6 +22,7 @@ from .node_history import RemoteHistoryMixin, decode_entry_images
 from .node_event_state import LeaderEventCursorStore
 from .node_rpc_events import NodeRpcEventMixin, RpcEventHandler
 from .node_inbox import RemoteInboxMixin
+from .node_input_receipts import RemoteInputMixin
 from .transfer_models import SessionTransfer
 from .transfer_runtime import (
     TransferRuntimeResult,
@@ -296,7 +297,7 @@ class NodeRpcClient(NodeRpcEventMixin):
             return True
 
 
-class RemoteNodeRuntime(RemoteInboxMixin, RemoteHistoryMixin):
+class RemoteNodeRuntime(RemoteInboxMixin, RemoteHistoryMixin, RemoteInputMixin):
     def __init__(self, rpc: Any, *, chunk_size: int = 256 * 1024):
         if chunk_size < 1:
             raise ValueError("chunk_size must be positive")
@@ -377,15 +378,6 @@ class RemoteNodeRuntime(RemoteInboxMixin, RemoteHistoryMixin):
             raise
         self._require_ok(result)
         return result
-
-    async def send_text(
-        self, target_node_id: str, session_id: str, text: str
-    ) -> dict[str, Any]:
-        return await self._request(
-            target_node_id,
-            "send_text",
-            {"session_id": session_id, "text": text},
-        )
 
     async def resolve_provider_session(
         self, target_node_id: str, path: str, backend: str, session_id: str

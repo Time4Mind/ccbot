@@ -152,7 +152,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
         input_recovery.load()
         record_user_activity(user.id)
-        queued = manual_retry(
+        outcome = manual_retry(
             input_recovery,
             user.id,
             query.data.removeprefix("retry:"),
@@ -160,9 +160,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             context.application,
         )
         await query.answer(
-            "Запрос поставлен на повтор."
-            if queued
-            else "Повтор недоступен для этой сессии."
+            {
+                "queued": "Запрос поставлен на повтор.",
+                "confirmed": "Агент уже получил запрос. Повтор не отправлен.",
+                "unavailable": "Повтор недоступен для этой сессии.",
+            }[outcome]
         )
         return
 

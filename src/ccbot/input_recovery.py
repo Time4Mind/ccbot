@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 _current: ContextVar[str] = ContextVar("ccbot_recoverable_input", default="")
 _CONFIRMATION_GRACE_SECONDS = 60.0
 _CONFIRMATION_CHECK_SECONDS = 5.0
+_OPENCODE_NOTICE_GRACE_SECONDS = 2.0
 
 
 class SubmissionUnknown(Exception):
@@ -457,6 +458,8 @@ class InputRecovery:
             return
         request.state = "unknown"
         request.notice = "Передача запроса агенту не подтверждена. Автоповтор остановлен; проверьте исходную сессию и /requests."
+        if (request.checkpoint or {}).get("backend") == "opencode":
+            request.notice_retry_at = self.clock() + _OPENCODE_NOTICE_GRACE_SECONDS
         self.changed(request)
         logger.warning(
             "input_dispatch_unknown session=%s message_id=%s",
@@ -479,9 +482,7 @@ class InputRecovery:
 
         if request.checkpoint is None:
             return False
-        if "native" in request.checkpoint or (
-            request.checkpoint["backend"] == "opencode" and request.kind == "photo"
-        ):
+        if request.checkpoint["backend"] == "opencode":
             if recovered_receipt(request):
                 self.complete(request)
                 return True
@@ -643,6 +644,9 @@ class InputRecovery:
         )
 
     async def deliver_notice(self, request: InputRequest) -> None:
+        if request.state == "unknown" and self.records.get(request.id) is request:
+            if self.reconcile_if_due(request):
+                return
         if (
             request.id not in self.records
             or self.bot is None
@@ -767,10 +771,6 @@ class InputRecovery:
                         if request.id not in self.records:
                             continue
                     if request.state in ("failed", "unknown"):
-                        if request.state == "unknown" and self.reconcile_if_due(
-                            request
-                        ):
-                            continue
                         await self.deliver_notice(request)
                 for uid, sid in tuple(self.dirty):
                     self.dirty.discard((uid, sid))

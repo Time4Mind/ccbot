@@ -741,8 +741,11 @@ Recovery notices, card status and `/requests` use single-token commands:
 `/requests_cancel_<message_id>`. Telegram can send the complete action with one
 command tap. Legacy `/requests retry|ack|cancel <message_id>` remains supported;
 `/requests_RTRY_<message_id>` is a retry alias. Startup capture exempts these
-control commands. An explicit retry sends the saved request to its original session, including
-after an uncertain attempt or a late confirmation. Reprocessing the same
+control commands. An explicit retry sends the saved request to its original session.
+For local OpenCode, a new check immediately before a warning and before retry
+prevents resending the same request if that session has already received it.
+The queued retry checks the previous attempt again at the paste boundary.
+Reprocessing the same
 Telegram command update does not enqueue a second copy. Uncertain requests
 release the FIFO immediately. The live card shows the numbered retry command
 at the original request. Only the latest user input can also show a retry on

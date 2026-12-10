@@ -71,6 +71,7 @@ async def submit(
 ) -> bool:
     """Wait without holding navigation locks; never retype uncertain input."""
     from .input_recovery import input_recovery
+    from .input_manual_retry import reconcile_queued_retry
     from .tmux_input_transport import send_control_keys, zcode_process_is_running
 
     request = _submission_phase(window, waiting=True)
@@ -127,6 +128,8 @@ async def submit(
                     or input_recovery.source(request) is None
                 ):
                     return False
+                if reconcile_queued_retry(input_recovery, request):
+                    return False
                 if before is not None:
                     if request.checkpoint is None:
                         request.checkpoint = {
@@ -155,6 +158,8 @@ async def submit(
             if not await send(begin_paste):
                 return False
         except PasteNotSent:
+            if request is not None and request.confirmed:
+                return True
             if request is not None and request.state == "dispatching":
                 _submission_phase(window, waiting=True)
             return False

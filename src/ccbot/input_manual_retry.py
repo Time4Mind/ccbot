@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING
+from dataclasses import replace
+from typing import Any, Literal, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .input_recovery import InputRecovery, InputRequest
@@ -11,6 +12,7 @@ if TYPE_CHECKING:
 def remember(recovery: InputRecovery, request: InputRequest, status: str) -> None:
     """Keep only inputs that had a recovery action, even after a late receipt."""
     entry = recovery.retry_sources.setdefault(request.id, {})
+    entry.pop("pending_receipt", None)
     entry.update(
         status=status,
         sent_at=request.dispatch_started_at or request.received_at,
@@ -56,7 +58,7 @@ def manual_retry(
     message_id: str,
     command_id: int | str,
     application: Any,
-) -> bool:
+) -> Literal["queued", "confirmed", "unavailable"]:
     from .input_composer_queue import enqueue_saved
     from .input_recovery import InputRequest
     from .session import session_manager
@@ -65,20 +67,32 @@ def manual_retry(
     key = f"{user_id}:{message_id}"
     current = recovery.records.get(key)
     saved = recovery.retry_sources.get(key, {})
+    if current is None and not saved:
+        return "unavailable"
+    source_id = current.session_id if current else saved["source"]["session_id"]
+    session = session_manager.get_session(source_id)
+    local_opencode = bool(
+        session and session.backend == "opencode" and session.node_id == "local"
+    )
+    if local_opencode and (
+        (current is None and saved.get("status") == "confirmed")
+        or (
+            current is not None
+            and current.state == "unknown"
+            and recovery.reconcile(current)
+        )
+    ):
+        return "confirmed"
     if command_id in saved.get("actions", ()):
-        return True
+        return "queued"
     if current is not None and current.state not in (
         "failed",
         "unknown",
         "awaiting_confirmation",
     ):
-        return False
-    if current is None and not saved:
-        return False
-    source_id = current.session_id if current else saved["source"]["session_id"]
-    session = session_manager.get_session(source_id)
+        return "unavailable"
     if not session or session.state not in ("active", "idle") or not session.window_id:
-        return False
+        return "unavailable"
     if current:
         remember(recovery, current, "retrying")
     entry = recovery.retry_sources[key]
@@ -89,8 +103,34 @@ def manual_retry(
     )
     entry.setdefault("actions", []).append(command_id)
     entry["status"] = "retrying"
+    if local_opencode and current and current.state == "unknown" and current.checkpoint:
+        entry["pending_receipt"] = {
+            "checkpoint": current.checkpoint,
+            "dispatch_started_at": current.dispatch_started_at,
+            "notice_id": current.notice_id,
+        }
     recovery.records[key] = request
     tls_retries.admit(session, key)
     recovery.changed(request)
     enqueue_saved(request, application)
+    return "queued"
+
+
+def reconcile_queued_retry(recovery: InputRecovery, request: InputRequest) -> bool:
+    """The first attempt can land after the owner clicks retry, before paste."""
+    from .opencode_receipt import recovered_receipt
+
+    entry = recovery.retry_sources.get(request.id, {})
+    proof = entry.get("pending_receipt")
+    if entry.get("status") != "retrying" or not proof:
+        return False
+    previous = replace(request, **proof, prepared=entry["source"]["prepared"])
+    if not recovered_receipt(previous):
+        entry.pop("pending_receipt")
+        return False  # The caller persists the new dispatch before pasting.
+    request.checkpoint = previous.checkpoint
+    request.dispatch_started_at = previous.dispatch_started_at
+    request.notice_id = previous.notice_id
+    request.state = "unknown"
+    recovery.complete(request)
     return True

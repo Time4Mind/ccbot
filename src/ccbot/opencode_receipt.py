@@ -8,7 +8,12 @@ import re
 import time
 from typing import Any, TYPE_CHECKING
 
-from .opencode_store import database_path, open_store, OpenCodeStoreError
+from .opencode_store import (
+    database_path,
+    open_store,
+    OpenCodeStoreError,
+    root_session_id,
+)
 from .session_keys import key_matches_window
 from .utils import ccbot_dir
 
@@ -150,6 +155,9 @@ def received(checkpoint: dict[str, Any], payload: str, *, photo: bool) -> bool:
             if "message_id" in checkpoint:
                 query += " AND id=?"
                 params.append(checkpoint["message_id"])
+            if "first_until" in checkpoint:
+                query += " AND time_created<=? ORDER BY time_created,rowid LIMIT 1"
+                params.append(checkpoint["first_until"])
             for row in db.execute(query, params):
                 parts = db.execute(
                     "SELECT json_extract(data,'$.type') AS kind, json_extract(data,'$.text') AS text, "
@@ -224,7 +232,7 @@ def legacy_first_checkpoint(request: InputRequest) -> dict[str, Any] | None:
 
 def recovered_receipt(request: InputRequest) -> bool:
     checkpoint = request.checkpoint or {}
-    native = checkpoint.get("native")
+    native: dict[str, Any] | None = checkpoint.get("native")
     if native is None:
         # Pre-upgrade journals identify the original store and session in their header.
         if not checkpoint.get("path") or request.dispatch_started_at <= 0:
@@ -240,4 +248,47 @@ def recovered_receipt(request: InputRequest) -> bool:
             "cwd": header["cwd"],
             "since": int(request.dispatch_started_at * 1000) + 1,
         }
-    return received(native, request.prepared, photo=request.kind == "photo")
+    native = root_receipt_checkpoint(request, native)
+    return native is not None and received(
+        native, request.prepared, photo=request.kind == "photo"
+    )
+
+
+def root_receipt_checkpoint(
+    request: InputRequest, native: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Repair older saved bindings only when their original owner is proven."""
+    from .session import session_manager
+
+    owner = session_manager.get_session(request.session_id)
+    saved_id = native.get("session_id")
+    if not saved_id or not owner or not owner.claude_session_id:
+        return native
+    if owner.claude_session_id == saved_id:
+        return native
+
+    from .opencode_input import ACK_TIMEOUT
+
+    try:
+        if (
+            owner.backend != "opencode"
+            or owner.node_id != "local"
+            or not owner.workdir
+            or request.dispatch_started_at <= 0
+            or Path(owner.workdir).resolve() != Path(native["cwd"]).resolve()
+            or Path(native["db"]).resolve() != database_path().resolve()
+            or root_session_id(saved_id, owner.workdir) != owner.claude_session_id
+        ):
+            return None
+    except (KeyError, OSError, ValueError):
+        return None
+    # Keep any native rowid boundary. An old projection offset is not usable
+    # in the root, so require its first user input within the original ACK window.
+    return {
+        **native,
+        "session_id": owner.claude_session_id,
+        "since": max(
+            native.get("since", 0), int(request.dispatch_started_at * 1000) + 1
+        ),
+        "first_until": int((request.dispatch_started_at + ACK_TIMEOUT) * 1000),
+    }

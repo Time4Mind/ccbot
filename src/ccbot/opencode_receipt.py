@@ -119,6 +119,11 @@ def normalize_prompt(text: str) -> str:
 
 def received(checkpoint: dict[str, Any], payload: str, *, photo: bool) -> bool:
     expected = normalize_prompt(payload)
+    # Telegram photos can be forwarded as a caption and a local inbox path,
+    # which OpenCode records as plain text rather than a native attachment.
+    accepts_text = not photo or bool(
+        re.search(r"(?:^|\n\n)\.ccbot-inbox/[^/\n]+$", expected)
+    )
     try:
         session_id = checkpoint.get("session_id")
         if not session_id:
@@ -158,7 +163,7 @@ def received(checkpoint: dict[str, Any], payload: str, *, photo: bool) -> bool:
                 )
                 files = [p for p in parts if p["kind"] == "file"]
                 if not files:
-                    if not photo and text == expected:
+                    if accepts_text and text == expected:
                         return True
                     continue
                 if len(files) != 1 or not (files[0]["mime"] or "").startswith("image/"):

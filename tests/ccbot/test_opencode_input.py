@@ -201,7 +201,9 @@ async def test_unready_or_dead_opencode_never_receives_queued_text(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scenario", ["wait", "exit", "restart", "photo"])
+@pytest.mark.parametrize(
+    "scenario", ["wait", "exit", "restart", "photo", "photo_inbox"]
+)
 async def test_opencode_fifo_waits_past_readiness_deadline_or_reports_exit(
     native_input, monkeypatch, tmp_path, scenario
 ):
@@ -214,7 +216,10 @@ async def test_opencode_fifo_waits_past_readiness_deadline_or_reports_exit(
 
     recovery = input_recovery.InputRecovery(tmp_path / "inputs.json")
     exits = scenario == "exit"
-    first_payload = ".ccbot-inbox/queued.jpg" if scenario == "photo" else "first"
+    first_payload = {
+        "photo": ".ccbot-inbox/queued.jpg",
+        "photo_inbox": "Посмотри фото\n\n.ccbot-inbox/queued.jpg",
+    }.get(scenario, "first")
     recovery.bot = AsyncMock()
     recovery.bot.defaults = None
     recovery.bot.send_message.return_value.message_id = 500
@@ -228,6 +233,7 @@ async def test_opencode_fifo_waits_past_readiness_deadline_or_reports_exit(
         _messages_shared, "_voice_transcript_checkpoint", lambda _: None
     )
     monkeypatch.setattr(opencode_input, "READY_TIMEOUT", 0.01)
+    monkeypatch.setattr(opencode_input, "ACK_TIMEOUT", 0.5)
     ready = asyncio.Event()
     captures = asyncio.Queue()
 
@@ -318,14 +324,15 @@ async def test_opencode_fifo_waits_past_readiness_deadline_or_reports_exit(
             },
             None,
         )
-        request = recovery.admit(update, "text", session)
+        kind = "photo" if message_id == 1 and scenario.startswith("photo") else "text"
+        request = recovery.admit(update, kind, session)
         assert request is not None
         receipt = enqueue_inbound(
             42,
             "@7",
             update,
             None,
-            kind="text",
+            kind=kind,
             processor=processor,
             recovery_id=request.id,
         )
@@ -370,17 +377,18 @@ async def test_opencode_fifo_waits_past_readiness_deadline_or_reports_exit(
                 assert await asyncio.wait_for(first_completion, 2)
             assert await asyncio.wait_for(second_completion, 2)
             assert second.confirmed
-        if scenario == "photo":
+        if scenario.startswith("photo"):
             assert first.confirmed and second.confirmed
             assert [c.args[1] for c in send.await_args_list] == [
                 first_payload,
                 "second",
             ]
             recovery.bot.send_message.assert_not_awaited()
-            return
+            if scenario == "photo":
+                return
         parts = native_input.execute("SELECT data FROM part ORDER BY time_created")
         assert [json.loads(data)["text"] for (data,) in parts] == (
-            ["second"] if exits else ["first", "second"]
+            ["second"] if exits else [first_payload, "second"]
         )
     finally:
         await shutdown_inbound_queues()
@@ -570,6 +578,18 @@ def record_image(db, mid, path, caption="", *, marker="[Image 1]", session="ses_
     db.commit()
 
 
+def record_inbox_prompt(db, mid, text, *, session="ses_input"):
+    db.execute(
+        "INSERT INTO message VALUES (?,?,1,1,?)",
+        (mid, session, json.dumps({"role": "user"})),
+    )
+    db.execute(
+        "INSERT INTO part VALUES (?,?,?,1,1,?)",
+        (mid, mid, session, json.dumps({"type": "text", "text": text})),
+    )
+    db.commit()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("caption", "path", "stored_caption", "session", "expected"),
@@ -605,13 +625,15 @@ async def test_image_receipt(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("format", ["native", "inbox"])
 async def test_restart_matches_late_image_and_corrects_inflight_warning(
-    native_input, tmp_path, monkeypatch
+    native_input, tmp_path, monkeypatch, format
 ):
     from ccbot import input_recovery, opencode_input
     from ccbot.bot import input_feedback
 
     photo = ".ccbot-inbox/late.jpg"
+    record = record_image if format == "native" else record_inbox_prompt
     recovery = input_recovery.InputRecovery(tmp_path / "inputs.json")
     request = input_recovery.InputRequest(
         "r", 42, 3, "s1", "@7", "photo", {}, prepared=photo
@@ -622,17 +644,22 @@ async def test_restart_matches_late_image_and_corrects_inflight_warning(
     monkeypatch.setattr(recovery, "source", lambda _: True)
     monkeypatch.setattr(opencode_input, "_capture", AsyncMock(return_value=IDLE))
     monkeypatch.setattr(opencode_input, "ACK_TIMEOUT", 0.0)
-    record_image(native_input, "old", photo)
+    record(native_input, "old", photo)
     paste = AsyncMock(side_effect=lambda begin_paste: begin_paste())
     assert not await opencode_input.submit("@7", photo, paste)
     restored = input_recovery.InputRecovery(recovery.path)
     restored.load()
     request = restored.records["r"]
     assert request.state == "unknown" and not restored.reconcile(request)
+    if format == "inbox":
+        record(native_input, "wrong-caption", f"Другое фото\n\n{photo}")
+        record(native_input, "wrong-file", ".ccbot-inbox/other.jpg")
+        record(native_input, "wrong-session", photo, session="other")
+        assert not restored.reconcile(request)
     bot = restored.bot = AsyncMock()
 
     async def send_warning(**kwargs):
-        record_image(native_input, "late", photo)
+        record(native_input, "late", photo + " " if format == "inbox" else photo)
         assert restored.reconcile(request)
         return SimpleNamespace(message_id=53)
 

@@ -145,10 +145,10 @@ async def handle(
             if (
                 live_msg is not None
                 and live_msg == session_manager.get_card_msg(user.id)
-                and query.message.message_id != live_msg
+                and query.message.message_id < live_msg
             ):
-                # A retained answer or notification can link to the current
-                # session. It must not replace its live controls.
+                # An older link must not pull the live controls backwards.
+                # A newer notification can become this session's full card.
                 await query.answer("already active")
                 return True
         if not bg_status.acknowledge_manual_check(user.id, target_id):

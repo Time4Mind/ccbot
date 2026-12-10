@@ -173,6 +173,70 @@ async def test_switcher_tap_flips_active_and_renders_multipage(
 
 
 @pytest.mark.asyncio
+async def test_new_link_moves_card_without_switching_sessions(
+    fake_tmux, fake_bot, projects_path, no_card_lag
+):
+    from ccbot.config import config
+
+    session_id = "aaaaaaaa"
+    fake_tmux.add_window("@100", name="sessA", cwd=WORKDIR_A, pane="idle\n")
+    seed_session(
+        session_manager,
+        sid=session_id,
+        name="sessA",
+        window_id="@100",
+        workdir=WORKDIR_A,
+        claude_session_id=SID_A,
+        active_for=USER_ID,
+    )
+    write_session_map(
+        config.session_map_file,
+        window_id="@100",
+        claude_session_id=SID_A,
+        cwd=WORKDIR_A,
+    )
+    transcript = make_jsonl_path(projects_path, WORKDIR_A, SID_A)
+    append_jsonl(transcript, user_turn("show me the result", cwd=WORKDIR_A))
+    append_jsonl(transcript, assistant_turn("the complete result"))
+
+    user = FakeUser(USER_ID)
+
+    async def tap(message_id):
+        query = FakeCallbackQuery(
+            data=f"sw:{session_id}",
+            user=user,
+            message_id=message_id,
+            chat_id=USER_ID,
+            bot=fake_bot,
+        )
+        await callback_handler(
+            FakeUpdate(user=user, callback_query=query), _ctx(fake_bot)
+        )
+        assert query.answers
+
+    await tap(28328)
+    assert session_manager.get_card_msg(USER_ID) == 28328
+    await tap(28329)
+
+    assert session_manager.active_sessions[USER_ID] == session_id
+    assert session_manager.get_card_msg(USER_ID) == 28329
+    assert any(
+        edit["message_id"] == 28329
+        and "the complete result" in edit["text"]
+        and len(edit["reply_markup"].inline_keyboard) > 1
+        for edit in fake_bot.edits
+    )
+    assert any(
+        call.kwargs["message_id"] == 28328 and call.kwargs["reply_markup"] is None
+        for call in fake_bot.edit_message_reply_markup.await_args_list
+    )
+
+    await tap(28328)
+    assert session_manager.get_card_msg(USER_ID) == 28329
+    assert fake_bot.edits[-1]["message_id"] == 28329
+
+
+@pytest.mark.asyncio
 async def test_switcher_tap_on_dead_session_alerts(fake_tmux, fake_bot):
     # Tapping a session that has been archived must alert + not flip active.
     fake_tmux.add_window("@100", name="sessA", cwd=WORKDIR_A, pane="idle\n")

@@ -624,9 +624,30 @@ async def update_status_message(
 
 async def status_poll_loop(bot: Bot) -> None:
     """Background task to poll terminal status for every live session."""
+    from .session_maintenance import run_maintenance
+
+    maintenance = asyncio.create_task(
+        run_maintenance(
+            bot,
+            users=config.allowed_users,
+            archive=idle_archive_sweep,
+            checkpoint=session_manager.save_state,
+            sweeps=(purge_sweep, inbox_sweep),
+            archive_interval=ARCHIVE_SWEEP_INTERVAL,
+            purge_interval=PURGE_SWEEP_INTERVAL,
+            poll_interval=STATUS_POLL_INTERVAL,
+        ),
+        name="session-maintenance",
+    )
+    try:
+        await _poll_terminal_status(bot)
+    finally:
+        maintenance.cancel()
+        await asyncio.gather(maintenance, return_exceptions=True)
+
+
+async def _poll_terminal_status(bot: Bot) -> None:
     logger.info("Status polling started (interval: %ss)", STATUS_POLL_INTERVAL)
-    last_archive_sweep = 0.0
-    last_purge_sweep = 0.0
     pane_cache: dict[str, str] = {}
     captured_activity: dict[str, int] = {}
     activity_grace_until: dict[str, float] = {}
@@ -634,32 +655,6 @@ async def status_poll_loop(bot: Bot) -> None:
     while True:
         try:
             now = time.monotonic()
-
-            # Idle-TTL sweep — archive sessions whose last_event_at exceeded TTL.
-            if now - last_archive_sweep >= ARCHIVE_SWEEP_INTERVAL:
-                last_archive_sweep = now
-                for user_id in sorted(config.allowed_users):
-                    try:
-                        await idle_archive_sweep(bot, user_id)
-                    except Exception as e:
-                        logger.debug("idle_archive_sweep error: %s", e)
-                # ``touch_session`` updates activity in memory immediately.
-                # Persist all accumulated timestamps once per archive sweep
-                # instead of fsyncing the full state file for every transcript
-                # event. UI routing never waits for this checkpoint.
-                session_manager.save_state()
-
-            # Long-archive purge sweep.
-            if now - last_purge_sweep >= PURGE_SWEEP_INTERVAL:
-                last_purge_sweep = now
-                try:
-                    purge_sweep()
-                except Exception as e:
-                    logger.debug("purge_sweep error: %s", e)
-                try:
-                    inbox_sweep()
-                except Exception as e:
-                    logger.debug("inbox_sweep error: %s", e)
 
             # Iterate every (user, window) pair derived from active+idle sessions.
             pairs: list[tuple[int, str]] = []

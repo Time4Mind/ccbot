@@ -65,7 +65,8 @@ def resolution(request: InputRequest) -> dict[str, Any]:
         "user_id": request.user_id,
         "notice_id": request.notice_id,
         "retryable": request.state == "unknown"
-        and (request.checkpoint or {}).get("backend") != "opencode",
+        and (request.checkpoint or {}).get("backend")
+        not in ("opencode", "remote_opencode"),
         "message_id": request.message_id,
         "session_id": request.session_id,
         "session_name": session_name(request),

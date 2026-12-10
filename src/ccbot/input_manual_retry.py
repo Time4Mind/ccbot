@@ -13,6 +13,10 @@ def remember(recovery: InputRecovery, request: InputRequest, status: str) -> Non
     """Keep only inputs that had a recovery action, even after a late receipt."""
     entry = recovery.retry_sources.setdefault(request.id, {})
     entry.pop("pending_receipt", None)
+    if (request.checkpoint or {}).get("backend") == "remote_opencode":
+        entry["tracked_node"] = request.checkpoint
+        if request.notice_id is not None:
+            entry["tracked_notice_id"] = request.notice_id
     entry.update(
         status=status,
         sent_at=request.dispatch_started_at or request.received_at,
@@ -74,6 +78,12 @@ def manual_retry(
     local_opencode = bool(
         session and session.backend == "opencode" and session.node_id == "local"
     )
+    if (
+        current is None
+        and saved.get("tracked_node")
+        and saved.get("status") == "confirmed"
+    ):
+        return "confirmed"
     if local_opencode and (
         (current is None and saved.get("status") == "confirmed")
         or (

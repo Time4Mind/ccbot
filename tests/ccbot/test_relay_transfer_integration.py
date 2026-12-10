@@ -3,8 +3,11 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import sqlite3
+import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -67,6 +70,176 @@ class EventExecutor:
                 }
             ]
         return []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("photo", [False, True])
+async def test_worker_late_input_receipt_survives_restart(tmp_path, monkeypatch, photo):
+    from ccbot import input_recovery, opencode_input, tmux_input_transport
+    from ccbot.bot._messages_shared import _send_with_delivery_proof
+    from ccbot.node_input_receipts import CAPABILITY, delivery_id
+    from ccbot.node_models import Node
+    from ccbot.session import session_manager
+    from ccbot.node_worker import TmuxWorkerExecutor
+
+    db_path = tmp_path / "messages.db"
+    monkeypatch.setenv("CCBOT_DIR", str(tmp_path))
+    monkeypatch.setenv("OPENCODE_SESSION_DB_PATH", str(db_path))
+    with sqlite3.connect(db_path) as db:
+        db.executescript("""
+            CREATE TABLE session(id TEXT, directory TEXT, title TEXT, parent_id TEXT, time_updated INT);
+            CREATE TABLE message(id TEXT, session_id TEXT, time_created INT, time_updated INT, data TEXT);
+            CREATE TABLE part(id TEXT, message_id TEXT, session_id TEXT, time_created INT, time_updated INT, data TEXT);
+        """)
+        db.execute(
+            "INSERT INTO session VALUES ('ses_probe', ?, 'probe', NULL, 0)",
+            (str(tmp_path),),
+        )
+
+    class Worker(TmuxWorkerExecutor):
+        async def _find_session(self, session_id):
+            if session_id == "route":
+                return SimpleNamespace(
+                    window_id="@7",
+                    backend="opencode",
+                    provider_session_id="ses_probe",
+                    workdir=tmp_path,
+                )
+
+        async def _bind_transcript(self, session):
+            pass
+
+        async def ready_backends(self, configured, **kwargs):
+            return configured
+
+        async def poll_events(self):
+            return []
+
+    paste = []
+
+    async def send(wid, text, ready):
+        if not ready():
+            raise opencode_input.PasteNotSent()
+        paste.append(text)
+        return True
+
+    monkeypatch.setattr(tmux_input_transport, "_send_opencode_input", send)
+    monkeypatch.setattr(
+        tmux_input_transport, "zcode_process_is_running", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(opencode_input, "composer_is_available", lambda pane: True)
+    monkeypatch.setattr(opencode_input, "_capture", AsyncMock(return_value="pane"))
+    monkeypatch.setattr(opencode_input, "ACK_TIMEOUT", 0.02)
+    relay = RelayServer(
+        credentials={"leader": "test-leader", "worker": "test-worker"},
+        leader_id="leader",
+    )
+    await relay.start("127.0.0.1", 0)
+    rpc = await connect_leader_rpc(
+        host="127.0.0.1", port=relay.port, leader_id="leader", secret="test-leader"
+    )
+
+    async def worker():
+        transport = await connect_relay(
+            "127.0.0.1",
+            relay.port,
+            node_id="worker",
+            role="worker",
+            secret="test-worker",
+            leader_id="leader",
+        )
+        agent = NodeAgent(
+            transport,
+            Worker(workdir=tmp_path),
+            context_dir=tmp_path / "ctx",
+            node_id="worker",
+            backends=("opencode",),
+        )
+        return transport, asyncio.create_task(agent.run())
+
+    async def stop(transport, task):
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await transport.close()
+
+    route = RemoteNodeRuntime(rpc)
+    text = "caption\n\n.ccbot-inbox/test.jpg" if photo else "late prompt"
+    identifier = delivery_id("42:123", "route")
+    journal = input_recovery.InputRecovery(tmp_path / "leader.json")
+    journal.bot = AsyncMock()
+    journal.bot.send_message.return_value = SimpleNamespace(message_id=500)
+    owner = Session(
+        id="probe",
+        name="probe",
+        backend="opencode",
+        node_id="worker",
+        state="active",
+        window_id="worker::@7",
+        worker_session_id="route",
+        claude_session_id="ses_probe",
+    )
+    record = input_recovery.InputRequest(
+        "42:123", 42, 123, owner.id, owner.window_id, "photo" if photo else "text", {}
+    )
+    journal.records[record.id] = record
+    monkeypatch.setattr(input_recovery, "input_recovery", journal)
+    monkeypatch.setattr(session_manager, "sessions", {owner.id: owner})
+    monkeypatch.setattr(
+        session_manager,
+        "nodes",
+        {
+            "worker": Node(
+                id="worker",
+                display_name="probe",
+                state="ready",
+                last_seen_at=time.time(),
+                capabilities={CAPABILITY: True},
+            )
+        },
+    )
+    monkeypatch.setattr("ccbot.transfer_runtime.get_node_runtime", lambda _: route)
+
+    async def processor(_update, _context, wid):
+        return (await journal.submit(wid, text, owner, _send_with_delivery_proof))[0]
+
+    transport, task = await worker()
+    try:
+
+        async def attempt(*, check=False):
+            return (
+                await route.tracked_input(
+                    "worker", "route", text, identifier, photo=photo, check=check
+                )
+            )["delivery"]
+
+        assert await attempt(check=True) == "not_sent"
+        assert not await journal.run(record.id, processor, None, None, owner.window_id)
+        assert record.state == "unknown"
+        await journal.deliver_notice(record)
+        assert record.notice_id == 500
+        await stop(transport, task)
+        transport, task = await worker()
+        assert (
+            await attempt() == "uncertain"
+        )  # New RPC after restart cannot paste again.
+        with sqlite3.connect(db_path) as db:
+            db.execute(
+                "INSERT INTO message VALUES ('m1', 'ses_probe', 1, 1, ?)",
+                (json.dumps({"role": "user"}),),
+            )
+            db.execute(
+                "INSERT INTO part VALUES ('p1','m1','ses_probe',1,1,?)",
+                (json.dumps({"type": "text", "text": text}),),
+            )
+        assert await attempt(check=True) == "confirmed"
+        await journal.deliver_notice(record)
+        assert record.confirmed and journal.resolved_notices[0]["notice_id"] == 500
+        assert await attempt() == "confirmed"
+        assert paste == [text]
+    finally:
+        await stop(transport, task)
+        await rpc.close()
+        await relay.close()
 
 
 @pytest.mark.asyncio

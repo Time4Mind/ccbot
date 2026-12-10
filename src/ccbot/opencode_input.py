@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import time
 from weakref import WeakValueDictionary
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 from .opencode_runtime import composer_is_available, interactive_panel, is_ready
 from .opencode_receipt import bind_pending_checkpoint, native_checkpoint, received
@@ -20,6 +20,10 @@ _locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 _before_paste: ContextVar[tuple[str, Callable[[], None]] | None] = ContextVar(
     "opencode_before_paste", default=None
 )
+_Checkpoint = dict[str, Any] | None
+_worker_paste: ContextVar[
+    tuple[str, Callable[[], _Checkpoint], Callable[[_Checkpoint], bool], bool] | None
+] = ContextVar("opencode_worker_paste", default=None)
 READY_TIMEOUT = 120.0
 ACK_TIMEOUT = 10.0
 
@@ -35,6 +39,20 @@ def on_prompt_paste(window: str, callback: Callable[[], None]):
         yield
     finally:
         _before_paste.reset(token)
+
+
+@contextmanager
+def record_worker_paste(
+    window: str,
+    checkpoint: Callable[[], _Checkpoint],
+    callback: Callable[[_Checkpoint], bool],
+    photo: bool,
+):
+    token = _worker_paste.set((window, checkpoint, callback, photo))
+    try:
+        yield
+    finally:
+        _worker_paste.reset(token)
 
 
 def _submission_phase(window: str, *, waiting: bool) -> InputRequest | None:
@@ -115,6 +133,11 @@ async def submit(
             if not command
             else None
         )
+        worker = _worker_paste.get()
+        if worker and worker[0] != window:
+            worker = None
+        if worker:
+            before = await asyncio.to_thread(worker[1])
         if request is not None and (
             input_recovery.current() is not request
             or input_recovery.source(request) is None
@@ -122,6 +145,8 @@ async def submit(
             return False
 
         def begin_paste() -> bool:
+            if worker and not worker[2](before):
+                return False
             if request is not None:
                 if (
                     input_recovery.current() is not request
@@ -174,7 +199,9 @@ async def submit(
                 received,
                 before,
                 text,
-                photo=request is not None and request.kind == "photo",
+                photo=worker[3]
+                if worker
+                else request is not None and request.kind == "photo",
             ):
                 return True
             if not await zcode_process_is_running(window, backend="opencode"):

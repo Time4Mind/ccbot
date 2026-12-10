@@ -20,6 +20,7 @@ from telegram.error import BadRequest, NetworkError, RetryAfter
 from .config import config
 from .input_manual_retry import remember_outcome
 from . import input_notices
+from .node_input_recovery import BACKEND as REMOTE_OPENCODE, reconcile_node_input
 from .opencode_tls_retry import tls_retries
 from .opencode_receipt import recovered_receipt
 from .final_delivery import RETRY_DELAYS, before_submission
@@ -481,6 +482,8 @@ class InputRecovery:
 
         if request.checkpoint is None:
             return False
+        if request.checkpoint["backend"] == REMOTE_OPENCODE:
+            return False  # The worker, not the leader's filesystem, owns this receipt.
         if request.checkpoint["backend"] == "opencode":
             if recovered_receipt(request):
                 self.complete(request)
@@ -644,6 +647,12 @@ class InputRecovery:
 
     async def deliver_notice(self, request: InputRequest) -> None:
         if request.state == "unknown" and self.records.get(request.id) is request:
+            if (request.checkpoint or {}).get("backend") == REMOTE_OPENCODE:
+                if (
+                    await reconcile_node_input(self, request)
+                    or self.records.get(request.id) is not request
+                ):
+                    return
             if self.reconcile_if_due(request):
                 return
         await input_notices.deliver_notice(self, request)

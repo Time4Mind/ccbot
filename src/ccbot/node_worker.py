@@ -20,6 +20,7 @@ from .codex_startup import (
 )
 from .config import config
 from .node_inbox import WorkerInboxMixin
+from .node_input_receipts import WorkerInputReceiptMixin
 from .node_backend_readiness import probe_ready_backends
 from .node_history import WorkerHistoryMixin
 from .node_worker_events import WorkerEventPollingMixin
@@ -44,7 +45,12 @@ class _TmuxWorkerSession:
     ignored_provider_session_id: str = ""
 
 
-class TmuxWorkerExecutor(WorkerEventPollingMixin, WorkerInboxMixin, WorkerHistoryMixin):
+class TmuxWorkerExecutor(
+    WorkerEventPollingMixin,
+    WorkerInboxMixin,
+    WorkerHistoryMixin,
+    WorkerInputReceiptMixin,
+):
     def __init__(
         self,
         *,

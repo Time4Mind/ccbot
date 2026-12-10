@@ -27,6 +27,7 @@ from .node_transport import (
 )
 from .node_pairing import PairingInvitation
 from .node_event_pump import NodeEventPump
+from .node_input_receipts import CAPABILITY, dispatch_input
 from .node_update import GitNodeUpdater, current_git_revision
 from .node_inbox import dispatch_inbox_operation, is_inbox_operation
 from .node_backend_readiness import health_backend_fields, require_ready_backend
@@ -282,6 +283,7 @@ class NodeAgent:
                         "create_session": True,
                         "context_transfer": True,
                         "send_text": True,
+                        CAPABILITY: hasattr(self._executor, "tracked_input"),
                         "inbox_upload": True,
                         "file_download": True,
                         "history_seed": hasattr(self._executor, "seed_session_history"),
@@ -392,12 +394,8 @@ class NodeAgent:
             return await self._executor.cancel_session_start(
                 startup_id=str(payload.get("startup_id", ""))
             )
-        if operation == "send_text":
-            session_id = str(payload.get("session_id", ""))
-            text = str(payload.get("text", ""))
-            if not session_id or not text:
-                raise ValueError("session_id and text are required")
-            return await self._executor.send_text(session_id=session_id, text=text)
+        if operation in ("send_text", "send_tracked_input", "check_tracked_input"):
+            return await dispatch_input(self._executor, operation, payload)
         if operation == "send_key":
             return await self._executor.send_key(
                 session_id=str(payload.get("session_id", "")),

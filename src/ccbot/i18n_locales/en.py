@@ -553,7 +553,7 @@ EN: dict[str, str] = {
         "your text is routed there for that one message only.\n"
         "• *Close.* The Close button below the card archives the session.\n"
         "• *Idle TTL.* Sessions auto-archive after the selected 6/12/24h without activity.\n"
-        "• *Restore.* ≡ Menu → 📦 Archive → tap *Restore*."
+        "• *Restore.* ≡ Menu → 🗄 Archive → select a session → *⤴ Restore*."
     ),
     "help.body.menu": (
         "*≡ Menu*\n\n"
@@ -562,7 +562,7 @@ EN: dict[str, str] = {
         "• 📊 *Status* — Claude Code 5h / weekly / sonnet quotas\n"
         "• 🧑‍💻 *Shot* — terminal snapshot of the active session\n"
         "• 🆕 *New* — create a session from a directory browser\n"
-        "• 📦 *Archive* — restore / inspect / delete archived sessions\n"
+        "• 🗄 *Archive* — restore / inspect / delete archived sessions\n"
         "• ⚙ *Settings* — grouped by Card / Notifications / Voice / "
         "Terminal / Behavior."
     ),
@@ -594,8 +594,8 @@ EN: dict[str, str] = {
         "*Bg session pushes.* Settings → Notifications has three "
         "toggles (all default on):\n"
         "• ✅ task complete\n"
-        "• ❌ error\n"
-        "• ❓ needs your attention (interactive prompt)\n"
+        "• ❗ error\n"
+        "• ❗ needs your attention (interactive prompt)\n"
         "Active session never pushes — it edits its live card instead.\n\n"
         "*Context fill.* The Codex card shows the model, effort, and fill "
         "as ``─── 6-sol high: N% ───``. When the model is unknown, the "

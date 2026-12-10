@@ -26,7 +26,7 @@ async def requests_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if len(args) == 2 and args[0] == "retry":
         from ...input_manual_retry import manual_retry
 
-        retried = manual_retry(
+        outcome = manual_retry(
             input_recovery,
             user.id,
             args[1],
@@ -35,9 +35,11 @@ async def requests_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
         await safe_reply(
             update.message,
-            "Запрос поставлен на повтор в исходную сессию."
-            if retried
-            else "Нет сохранённого запроса для повтора в готовую исходную сессию.",
+            {
+                "queued": "Запрос поставлен на повтор в исходную сессию.",
+                "confirmed": "Агент уже получил запрос. Повтор не отправлен.",
+                "unavailable": "Нет сохранённого запроса для повтора в готовую исходную сессию.",
+            }[outcome],
         )
         return
     if len(args) == 2 and args[0] in ("ack", "cancel"):

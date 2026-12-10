@@ -5,7 +5,7 @@ import json
 import sqlite3
 import time
 from types import SimpleNamespace
-from unittest.mock import ANY, AsyncMock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 
@@ -201,7 +201,9 @@ async def test_unready_or_dead_opencode_never_receives_queued_text(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scenario", ["wait", "exit", "restart", "photo"])
+@pytest.mark.parametrize(
+    "scenario", ["wait", "exit", "restart", "photo", "photo_inbox"]
+)
 async def test_opencode_fifo_waits_past_readiness_deadline_or_reports_exit(
     native_input, monkeypatch, tmp_path, scenario
 ):
@@ -214,7 +216,10 @@ async def test_opencode_fifo_waits_past_readiness_deadline_or_reports_exit(
 
     recovery = input_recovery.InputRecovery(tmp_path / "inputs.json")
     exits = scenario == "exit"
-    first_payload = ".ccbot-inbox/queued.jpg" if scenario == "photo" else "first"
+    first_payload = {
+        "photo": ".ccbot-inbox/queued.jpg",
+        "photo_inbox": "Посмотри фото\n\n.ccbot-inbox/queued.jpg",
+    }.get(scenario, "first")
     recovery.bot = AsyncMock()
     recovery.bot.defaults = None
     recovery.bot.send_message.return_value.message_id = 500
@@ -228,6 +233,7 @@ async def test_opencode_fifo_waits_past_readiness_deadline_or_reports_exit(
         _messages_shared, "_voice_transcript_checkpoint", lambda _: None
     )
     monkeypatch.setattr(opencode_input, "READY_TIMEOUT", 0.01)
+    monkeypatch.setattr(opencode_input, "ACK_TIMEOUT", 0.5)
     ready = asyncio.Event()
     captures = asyncio.Queue()
 
@@ -318,14 +324,15 @@ async def test_opencode_fifo_waits_past_readiness_deadline_or_reports_exit(
             },
             None,
         )
-        request = recovery.admit(update, "text", session)
+        kind = "photo" if message_id == 1 and scenario.startswith("photo") else "text"
+        request = recovery.admit(update, kind, session)
         assert request is not None
         receipt = enqueue_inbound(
             42,
             "@7",
             update,
             None,
-            kind="text",
+            kind=kind,
             processor=processor,
             recovery_id=request.id,
         )
@@ -370,17 +377,18 @@ async def test_opencode_fifo_waits_past_readiness_deadline_or_reports_exit(
                 assert await asyncio.wait_for(first_completion, 2)
             assert await asyncio.wait_for(second_completion, 2)
             assert second.confirmed
-        if scenario == "photo":
+        if scenario.startswith("photo"):
             assert first.confirmed and second.confirmed
             assert [c.args[1] for c in send.await_args_list] == [
                 first_payload,
                 "second",
             ]
             recovery.bot.send_message.assert_not_awaited()
-            return
+            if scenario == "photo":
+                return
         parts = native_input.execute("SELECT data FROM part ORDER BY time_created")
         assert [json.loads(data)["text"] for (data,) in parts] == (
-            ["second"] if exits else ["first", "second"]
+            ["second"] if exits else [first_payload, "second"]
         )
     finally:
         await shutdown_inbound_queues()
@@ -570,6 +578,301 @@ def record_image(db, mid, path, caption="", *, marker="[Image 1]", session="ses_
     db.commit()
 
 
+def record_inbox_prompt(db, mid, text, *, session="ses_input", at=1):
+    db.execute(
+        "INSERT INTO message VALUES (?,?,?,?,?)",
+        (mid, session, at, at, json.dumps({"role": "user"})),
+    )
+    db.execute(
+        "INSERT INTO part VALUES (?,?,?,?,?,?)",
+        (mid, mid, session, at, at, json.dumps({"type": "text", "text": text})),
+    )
+    db.commit()
+
+
+@pytest.mark.parametrize("kind", ["text", "voice"])
+@pytest.mark.parametrize("checkpoint_owner", ["child", "other", "old", "late"])
+@pytest.mark.parametrize("native", [False, True])
+def test_legacy_recovery_matches_original_root_only(
+    native_input, tmp_path, monkeypatch, kind, checkpoint_owner, native
+):
+    from ccbot.input_recovery import InputRecovery, InputRequest
+    from ccbot.opencode_session_io import ensure_projection
+    from ccbot.session import Session, session_manager
+
+    owner = Session(
+        id="original",
+        name="Original",
+        backend="opencode",
+        claude_session_id="ses_input",
+        workdir="/tmp/lab",
+        window_id="@7",
+    )
+    monkeypatch.setattr(session_manager, "sessions", {owner.id: owner})
+    native_input.execute(
+        "INSERT INTO session VALUES ('ses_child','/tmp/lab','child','ses_input',1)"
+    )
+    native_input.execute(
+        "INSERT INTO session VALUES ('ses_other','/tmp/lab','other',NULL,1)"
+    )
+    text = "Проверяем точный запрос"
+    record_inbox_prompt(native_input, "unrelated", text, session="ses_other", at=2001)
+    record_inbox_prompt(native_input, "old_root", text, at=1000)
+    if checkpoint_owner != "old":
+        record_inbox_prompt(
+            native_input, "root", text, at=12001 if checkpoint_owner == "late" else 2001
+        )
+    projected = "ses_other" if checkpoint_owner == "other" else "ses_child"
+    path = ensure_projection(projected, "/tmp/lab")
+    recovery = InputRecovery(tmp_path / "inputs.json")
+    request = InputRequest(
+        "42:3",
+        42,
+        3,
+        owner.id,
+        "@7",
+        kind,
+        {},
+        state="unknown",
+        notice_id=53,
+        prepared=text,
+        dispatch_started_at=2.0,
+        checkpoint={
+            "backend": "opencode",
+            "path": str(path),
+            "offset": path.stat().st_size,
+        },
+    )
+    if native:
+        assert request.checkpoint is not None
+        request.checkpoint["native"] = {
+            "db": str(tmp_path / "opencode.db"),
+            "session_id": projected,
+            "cwd": "/tmp/lab",
+            "rowid": 0,
+        }
+    recovery.records[request.id] = request
+    assert recovery.reconcile(request) is (checkpoint_owner == "child")
+    assert bool(recovery.resolved_notices) is (checkpoint_owner == "child")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["warning", "command", "button"])
+async def test_opencode_late_receipt_closes_warning_or_retry(
+    native_input, tmp_path, monkeypatch, stage
+):
+    from ccbot import input_recovery, input_composer_queue
+    from ccbot.bot import callbacks
+    from ccbot.bot.commands import requests as command
+    from ccbot.opencode_receipt import native_checkpoint
+    from ccbot.session import Session, session_manager
+
+    owner = Session(
+        id="original",
+        name="Original",
+        backend="opencode",
+        window_id="@7",
+        state="active",
+    )
+    monkeypatch.setattr(session_manager, "sessions", {owner.id: owner})
+    recovery = input_recovery.InputRecovery(tmp_path / "inputs.json")
+    monkeypatch.setattr(input_recovery, "input_recovery", recovery)
+    text = "Полученный после тайм-аута запрос"
+    request = input_recovery.InputRequest(
+        "42:3",
+        42,
+        3,
+        owner.id,
+        "@7",
+        "text",
+        {},
+        state="unknown",
+        notice="Доставка не подтверждена",
+        notice_id=None if stage == "warning" else 53,
+        prepared=text,
+        checkpoint={
+            "backend": "opencode",
+            "path": "",
+            "offset": 0,
+            "native": native_checkpoint("@7"),
+        },
+    )
+    recovery.records[request.id] = request
+    recovery.changed(request)
+    record_inbox_prompt(native_input, "late", text)
+    recovery.bot = AsyncMock()
+    recovery.bot.send_message.return_value = SimpleNamespace(message_id=53)
+    queued = Mock()
+    monkeypatch.setattr(input_composer_queue, "enqueue_saved", queued)
+    if stage == "warning":
+        await recovery.deliver_notice(request)
+        recovery.bot.send_message.assert_not_awaited()
+    else:
+        ctx = SimpleNamespace(application=SimpleNamespace(), args=[])
+        if stage == "command":
+            monkeypatch.setattr(command, "is_user_allowed", lambda _: True)
+            reply = AsyncMock()
+            monkeypatch.setattr(command, "safe_reply", reply)
+            update = SimpleNamespace(
+                effective_user=SimpleNamespace(id=42),
+                message=SimpleNamespace(text="/requests_retry_3", message_id=55),
+            )
+            for _ in range(2):
+                await command.requests_command(update, ctx)
+            replies = [call.args[1] for call in reply.await_args_list]
+        else:
+            monkeypatch.setattr(callbacks, "is_user_allowed", lambda _: True)
+            query = SimpleNamespace(data="retry:3", id="tap", answer=AsyncMock())
+            await callbacks.callback_handler(
+                SimpleNamespace(
+                    callback_query=query, effective_user=SimpleNamespace(id=42)
+                ),
+                ctx,
+            )
+            replies = [query.answer.await_args.args[0]]
+        assert replies and all("уже получил" in reply for reply in replies)
+        assert len(recovery.resolved_notices) == 1
+    assert request.confirmed or request.id in recovery.completed
+    queued.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delivered_while_queued", [True, False])
+async def test_opencode_retry_checks_previous_attempt_at_paste_after_restart(
+    native_input, tmp_path, monkeypatch, delivered_while_queued
+):
+    from ccbot import input_composer_queue, input_recovery, opencode_input
+    from ccbot.bot.commands import requests as command
+    from ccbot.opencode_receipt import native_checkpoint
+    from ccbot.session import Session, session_manager
+
+    owner = Session(
+        id="original",
+        name="Original",
+        backend="opencode",
+        window_id="@7",
+        state="active",
+    )
+    monkeypatch.setattr(session_manager, "sessions", {owner.id: owner})
+    recovery = input_recovery.InputRecovery(tmp_path / "inputs.json")
+    monkeypatch.setattr(input_recovery, "input_recovery", recovery)
+    payload = "Текст из исходного запроса"
+    request = input_recovery.InputRequest(
+        "42:3",
+        42,
+        3,
+        owner.id,
+        "@7",
+        "text",
+        {},
+        state="unknown",
+        prepared=payload,
+        notice_id=53,
+        checkpoint={
+            "backend": "opencode",
+            "path": "",
+            "offset": 0,
+            "native": native_checkpoint("@7"),
+        },
+    )
+    recovery.records[request.id] = request
+    recovery.save()
+    queue = Mock()
+    monkeypatch.setattr(input_composer_queue, "enqueue_saved", queue)
+    monkeypatch.setattr(command, "safe_reply", AsyncMock())
+    monkeypatch.setattr(command, "is_user_allowed", lambda _: True)
+    monkeypatch.setattr(opencode_input, "_capture", AsyncMock(return_value=IDLE))
+    monkeypatch.setattr(
+        tmux_input_transport, "zcode_process_is_running", AsyncMock(return_value=True)
+    )
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(text="/requests_retry_3", message_id=55),
+    )
+    await command.requests_command(
+        update, SimpleNamespace(application=SimpleNamespace(), args=[])
+    )
+    queue.assert_called_once()
+    restored = input_recovery.InputRecovery(recovery.path)
+    restored.load()
+    monkeypatch.setattr(input_recovery, "input_recovery", restored)
+
+    pasted = []
+
+    async def paste(_wid, _name, chunk, *, before_paste):
+        if delivered_while_queued:
+            record_inbox_prompt(native_input, "original", payload)
+        if not await before_paste():
+            return False, False
+        pasted.append(chunk.decode())
+        return True, False
+
+    async def enter(_window):
+        record_inbox_prompt(native_input, "retry", payload)
+        return True
+
+    monkeypatch.setattr(tmux_input_transport, "_paste_chunk", paste)
+    monkeypatch.setattr(tmux_input_transport, "_send_carriage_return", enter)
+
+    async def sender(wid, text, _session):
+        return await tmux_input_transport.send_literal_chunked(
+            wid, text, backend="opencode"
+        ), "Sent"
+
+    async def process(_update, _context, wid):
+        return (await restored.submit(wid, payload, owner, sender))[0]
+
+    assert await restored.run(request.id, process, None, None, "@7")
+    assert pasted == ([] if delivered_while_queued else [payload])
+    assert len(restored.resolved_notices) == int(delivered_while_queued)
+    assert native_input.execute("SELECT count(*) FROM message").fetchone()[0] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arrives_during_grace", [True, False])
+async def test_opencode_warning_waits_briefly_without_holding_queue(
+    native_input, tmp_path, monkeypatch, arrives_during_grace
+):
+    from ccbot.input_recovery import InputRecovery, InputRequest, SubmissionUnknown
+    from ccbot.opencode_receipt import native_checkpoint
+
+    recovery = InputRecovery(tmp_path / "inputs.json")
+    request = InputRequest(
+        "42:3",
+        42,
+        3,
+        "original",
+        "@7",
+        "text",
+        {},
+        state="dispatching",
+        prepared="Опоздавшая запись",
+        checkpoint={
+            "backend": "opencode",
+            "path": "",
+            "offset": 0,
+            "native": native_checkpoint("@7"),
+        },
+    )
+    recovery.records[request.id] = request
+    monkeypatch.setattr(recovery, "current", lambda: request)
+    recovery.bot = AsyncMock()
+    recovery.bot.send_message.return_value = SimpleNamespace(message_id=53)
+    now = 100.0
+    recovery.clock = lambda: now
+    with pytest.raises(SubmissionUnknown):
+        recovery.after_dispatch(False, "")
+    assert request.state == "unknown"
+    await recovery.deliver_notice(request)
+    recovery.bot.send_message.assert_not_awaited()
+    if arrives_during_grace:
+        record_inbox_prompt(native_input, "late", request.prepared)
+    now += 3
+    await recovery.deliver_notice(request)
+    assert request.confirmed is arrives_during_grace
+    assert recovery.bot.send_message.await_count == int(not arrives_during_grace)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("caption", "path", "stored_caption", "session", "expected"),
@@ -605,13 +908,15 @@ async def test_image_receipt(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("format", ["native", "inbox"])
 async def test_restart_matches_late_image_and_corrects_inflight_warning(
-    native_input, tmp_path, monkeypatch
+    native_input, tmp_path, monkeypatch, format
 ):
     from ccbot import input_recovery, opencode_input
     from ccbot.bot import input_feedback
 
     photo = ".ccbot-inbox/late.jpg"
+    record = record_image if format == "native" else record_inbox_prompt
     recovery = input_recovery.InputRecovery(tmp_path / "inputs.json")
     request = input_recovery.InputRequest(
         "r", 42, 3, "s1", "@7", "photo", {}, prepared=photo
@@ -622,17 +927,22 @@ async def test_restart_matches_late_image_and_corrects_inflight_warning(
     monkeypatch.setattr(recovery, "source", lambda _: True)
     monkeypatch.setattr(opencode_input, "_capture", AsyncMock(return_value=IDLE))
     monkeypatch.setattr(opencode_input, "ACK_TIMEOUT", 0.0)
-    record_image(native_input, "old", photo)
+    record(native_input, "old", photo)
     paste = AsyncMock(side_effect=lambda begin_paste: begin_paste())
     assert not await opencode_input.submit("@7", photo, paste)
     restored = input_recovery.InputRecovery(recovery.path)
     restored.load()
     request = restored.records["r"]
     assert request.state == "unknown" and not restored.reconcile(request)
+    if format == "inbox":
+        record(native_input, "wrong-caption", f"Другое фото\n\n{photo}")
+        record(native_input, "wrong-file", ".ccbot-inbox/other.jpg")
+        record(native_input, "wrong-session", photo, session="other")
+        assert not restored.reconcile(request)
     bot = restored.bot = AsyncMock()
 
     async def send_warning(**kwargs):
-        record_image(native_input, "late", photo)
+        record(native_input, "late", photo + " " if format == "inbox" else photo)
         assert restored.reconcile(request)
         return SimpleNamespace(message_id=53)
 

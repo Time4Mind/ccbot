@@ -363,7 +363,7 @@ automatic names in Settings to retain the directory name and skip the
 extra model call.
 
 The most recent bot message carries an inline session switcher
-(`▷ session-A · session-B`) with a paired `[+ new] [≡ Menu]` row
+(`✓ session-A · session-B`) with a paired `[+ new] [≡ Menu]` row
 anchored at the bottom — the two "go-elsewhere" affordances sit
 side-by-side so the slot stays put across views (`[+ new] [Back]`
 takes that spot in *Menu → Sessions* / *Archive*).
@@ -377,13 +377,12 @@ Tapping a non-active session **paints the full transcript history**
 of that session onto the carrier message and switches the active
 session in one go. Pagination buttons (◀ Older / Newer ▶) keep the
 footer keyboard under them — they're the navigation affordance, so
-there is no separate "History" entry in the Menu. Tapping the
-already-active button is a no-op.
+there is no separate "History" entry in the Menu. `✓` marks the active session.
 
 Reply-quoting a bot message belonging to a non-active session routes
 that single reply there without changing the active session.
 
-*Menu → Archive* shows a numbered list of past sessions, two buttons
+*Menu → 🗄 Archive* shows a numbered list of past sessions, two buttons
 per row. Each row carries a short blurb made only from the user's first
 messages, so it's obvious at a glance what a session was about. A
 model-generated summary never replaces that text. Tap a session — the
@@ -402,17 +401,11 @@ session's card:
 ```
 🟦 session-A 🔶        ← working in background
 🟪 scraper   ✅        ← finished
-🟧 chores    ❌        ← errored
-🟨 frontend  ❓        ← needs user action (AskUserQuestion / permission)
+🟧 chores    ❗        ← errored
+🟨 frontend  ❗        ← needs user action (AskUserQuestion / permission)
 ```
 
-The panel sticks across active-card edits so a finished bg session
-isn't lost above a long tool log. The first entry into a completed session
-keeps `✅`; only the second entry changes it to `☑️`. Actions inside it and
-leaving for another session do not increment that counter. If the badge
-shows `❓`, the switcher tap paints the stashed AskUserQuestion /
-ExitPlanMode prompt with the same arrow/Enter/Esc keyboard you'd
-get on a foreground prompt.
+A background session shows `✅` when it has finished and its result is unread. The badge disappears after the finished session is successfully shown twice; successful delivery of its final answer can count as the first time. You can also manually mark an already viewed, finished session with `✅`; in that case, it doesn’t indicate a newly completed turn. `❗` means the session encountered an error or is waiting for you to act. Select the session to open its pending interactive prompt, if it has one.
 
 On top of the badge, a background session can push a short one-liner
 (`✅ [scraper] task complete`) on a *state transition*. Three
@@ -450,8 +443,8 @@ Bot API servers keep text and media in one Rich Markdown message. If rich media
 is unavailable, the same carrier falls back to text-only and retries on a later
 ordinary card update.
 If an unfinished turn goes silent, the active card keeps its pane instead of
-inserting a warning or sending a push. The same condition on a background
-session is shown only as `⚠️` beside that session in the background panel.
+inserting a warning or sending a push. Silence alone does not change a
+background session's status badge.
 
 Telegram's chat-header **`typing…` indicator** is driven by real
 claude events. As long as the active session keeps emitting (tool
@@ -461,7 +454,7 @@ fade within Telegram's ~5s window.
 ### Other settings
 
 *≡ Menu → Settings* includes 🃏 Card / view, 🔔 Notifications,
-🎙 Voice, 🖥 Local terminal, 🧩 Option buttons, and ⚙ Behavior &
+🎙 Voice, 🖥 Local terminal, ⋯ Option buttons, and ⚙ Behavior &
 language. Worth knowing:
 
 - **Auto-approve** (`off` by default) — auto-answers the interactive

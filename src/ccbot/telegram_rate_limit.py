@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from collections import OrderedDict
 from contextvars import ContextVar
 from datetime import timedelta
 import hashlib
@@ -15,6 +16,7 @@ import tempfile
 import time
 from typing import Any
 
+from telegram import TelegramObject
 from telegram.error import BadRequest, RetryAfter
 from telegram.ext import AIORateLimiter
 
@@ -34,6 +36,23 @@ def background_telegram_request():
         _is_background_request.reset(token)
 
 
+def _edit_digest(endpoint: str, data: dict[str, Any]) -> bytes | None:
+    # Compare the actual outgoing payload including markup, formatting and
+    # media references. Unknown objects (in particular uploads) must be sent.
+    def encode(item: Any) -> Any:
+        if isinstance(item, TelegramObject):
+            return item.to_dict()
+        raise TypeError
+
+    if endpoint not in ("editMessageText", "editMessageReplyMarkup"):
+        return None
+    try:
+        raw = json.dumps([endpoint, data], sort_keys=True, default=encode)
+    except (ValueError, TypeError):
+        return None
+    return hashlib.sha256(raw.encode()).digest()
+
+
 class PersistentEndpointRateLimiter(AIORateLimiter):
     """Keep Telegram flood waits local to the exact operation that hit them.
 
@@ -49,6 +68,9 @@ class PersistentEndpointRateLimiter(AIORateLimiter):
         self._token_scope = hashlib.sha256(token.encode()).hexdigest()[:16]
         self._cooldown_path = cooldown_path
         self._cooldowns = self._load_cooldowns()
+        self._edits: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+        self._editing: dict[tuple[str, str], int] = {}
+        self._overlapping: set[tuple[str, str]] = set()
 
     @staticmethod
     def _retry_seconds(exc: RetryAfter) -> float:
@@ -150,6 +172,27 @@ class PersistentEndpointRateLimiter(AIORateLimiter):
 
         outcome = "error"
         reason = "none"
+        carrier = None
+        digest = None
+        result = None
+        if (
+            chat
+            and data.get("message_id")
+            and (endpoint.startswith("editMessage") or endpoint == "deleteMessage")
+        ):
+            carrier = (str(chat_id), str(data["message_id"]))
+            digest = _edit_digest(endpoint, data)
+            if (
+                digest
+                and _is_background_request.get()
+                and self._edits.get(carrier) == digest
+            ):
+                return True
+            self._edits.pop(carrier, None)
+            self._editing[carrier] = self._editing.get(carrier, 0) + 1
+            if self._editing[carrier] > 1:
+                # The order in which concurrent requests reached Telegram is unknown.
+                self._overlapping.add(carrier)
         try:
             result = await self._run_request(
                 chat=chat,
@@ -192,6 +235,18 @@ class PersistentEndpointRateLimiter(AIORateLimiter):
                     reason = "other"
             raise
         finally:
+            if carrier is not None:
+                self._editing[carrier] -= 1
+                if not self._editing[carrier]:
+                    del self._editing[carrier]
+                    if carrier in self._overlapping:
+                        self._overlapping.discard(carrier)
+                    elif digest and (
+                        outcome == "ok" and result or reason == "not_modified"
+                    ):
+                        self._edits[carrier] = digest
+                        if len(self._edits) > 512:
+                            self._edits.popitem(last=False)
             logger.info(
                 "telegram_request endpoint=%s chat=%s message=%s outcome=%s reason=%s elapsed_ms=%d",
                 endpoint,

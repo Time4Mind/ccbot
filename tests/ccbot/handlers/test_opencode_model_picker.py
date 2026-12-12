@@ -47,9 +47,16 @@ async def test_card_shows_full_catalogue_not_only_visible_recents(monkeypatch):
     from ccbot import terminal_runtime, opencode_picker
 
     opencode_picker._pickers.clear()
-    monkeypatch.setattr(
-        opencode_picker, "capture_session_pane", AsyncMock(return_value=PANE)
+    native = NativePicker(
+        tuple(
+            opencode_picker.ModelChoice(x["providerID"], x["id"], x["name"], ())
+            for x in MODELS
+        )
     )
+    native.model_results[""] = ("GPT-6 Luna", "GPT-6.1 Sol")
+    monkeypatch.setattr(opencode_picker, "capture_session_pane", native.capture)
+    monkeypatch.setattr(opencode_picker, "send_session_key", native.key)
+    monkeypatch.setattr(opencode_picker, "_text", native.text)
 
     process = SimpleNamespace(
         returncode=0,
@@ -261,6 +268,22 @@ def native_picker(monkeypatch):
     monkeypatch.setattr(interactive_ui, "_refresh_after_key", AsyncMock())
     yield p, native, sess, interactive_ui
     p._pickers.clear()
+
+
+async def test_running_session_hides_new_cli_only_model(native_picker):
+    picker, native, sess, _ = native_picker
+    native.models = tuple(m for m in native.models if m.id != "gpt-6.1-terra")
+    content, name = await picker.prepare_picker(42, sess, PANEL, "Settings")
+    labels = [
+        b.text
+        for row in picker.keyboard(42, sess.window_id, content, name).inline_keyboard
+        for b in row
+    ]
+    assert not any("Terra" in label for label in labels)
+    assert any("Sol" in label for label in labels)
+    assert (
+        not native.submitted_prompts and native.dialog == "model" and not native.filter
+    )
 
 
 async def named_callback(p, native, sess, interactive, label, *, error=None):

@@ -6,10 +6,13 @@ import logging
 from typing import Any
 
 from telegram import CallbackQuery
+from telegram.constants import MessageLimit
 from telegram.ext import ContextTypes
 
 from ...file_actions import (
     FILE_CALLBACK_PREFIX,
+    PATH_CALLBACK_PREFIX,
+    RemoteFileReference,
     resolve_file_reference,
 )
 from ...file_delivery import SubmitResult, file_delivery_manager
@@ -21,16 +24,31 @@ async def handle(
     query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user: Any
 ) -> bool:
     data = query.data or ""
-    if not data.startswith(FILE_CALLBACK_PREFIX):
+    if not data.startswith((FILE_CALLBACK_PREFIX, PATH_CALLBACK_PREFIX)):
         return False
 
-    reference = resolve_file_reference(data[len(FILE_CALLBACK_PREFIX) :])
+    reference = resolve_file_reference(data.partition(":")[2])
     if reference is None:
         await query.answer("Файл больше недоступен", show_alert=True)
         return True
 
     try:
         await query.answer()
+        if data.startswith(PATH_CALLBACK_PREFIX):
+            path = (
+                reference.path
+                if isinstance(reference, RemoteFileReference)
+                else str(reference)
+            )
+            if len(path.encode("utf-16-le")) // 2 > MessageLimit.MAX_TEXT_LENGTH:
+                await context.bot.send_document(
+                    chat_id=user.id, document=path.encode("utf-8"), filename="path.txt"
+                )
+            else:
+                await context.bot.send_message(
+                    chat_id=user.id, text=path, parse_mode=None
+                )
+            return True
         result = file_delivery_manager.submit(
             bot=context.bot,
             user_id=user.id,

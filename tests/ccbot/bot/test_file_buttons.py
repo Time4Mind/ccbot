@@ -167,3 +167,52 @@ async def test_repeated_file_taps_send_one_document(
 
     bot.send_document.assert_awaited_once()
     bot.send_message.assert_awaited_once()
+
+
+async def test_show_full_path_button_is_separate_and_bounded(tmp_path):
+    import re
+    from ccbot.rich import to_rich_markdown
+
+    file = tmp_path / "отчёт.xlsx"
+    file.touch()
+    out = to_rich_markdown(f"`{file}`")
+    token = re.search(r'data="(path:[0-9a-f]+)"', out)
+    assert token and len(token[1].encode()) <= 64 and 'data="file:' in out
+    bot = AsyncMock()
+    query = SimpleNamespace(data=token[1], answer=AsyncMock())
+    assert await file_buttons.handle(
+        query, SimpleNamespace(bot=bot), SimpleNamespace(id=42)
+    )
+    assert bot.send_message.await_args.kwargs["text"] == str(file)
+    assert bot.send_document.await_count == 0
+
+
+def test_home_alias_only_shortens_real_home_prefix(monkeypatch):
+    from ccbot.handlers.card_text import _strip_for_card
+
+    monkeypatch.setenv("HOME", "/Users/example")
+    assert (
+        _strip_for_card(
+            "`/Users/example/a.pdf` /private/Users/example/b.pdf /Users/example2/c.pdf"
+        )
+        == "`~/a.pdf` /private/Users/example/b.pdf /Users/example2/c.pdf"
+    )
+
+
+def test_large_card_prioritizes_download(tmp_path):
+    path = tmp_path / "data.csv"
+    path.touch()
+    out = rich.to_rich_markdown("x" * (rich.RICH_MAX_CHARS - 120) + f" `{path}`")
+    assert len(out.encode()) <= rich.RICH_MAX_CHARS
+    assert 'data="file:' in out and 'data="path:' not in out
+
+
+async def test_long_path_remains_copyable_without_truncation(monkeypatch):
+    path = "/" + "文" * 4096
+    monkeypatch.setattr(file_buttons, "resolve_file_reference", lambda _: Path(path))
+    bot = AsyncMock()
+    query = SimpleNamespace(data="path:" + "0" * 20, answer=AsyncMock())
+    assert await file_buttons.handle(
+        query, SimpleNamespace(bot=bot), SimpleNamespace(id=42)
+    )
+    assert bot.send_document.await_args.kwargs["document"].decode() == path

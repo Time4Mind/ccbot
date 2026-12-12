@@ -89,7 +89,11 @@ def _strip_for_card(text: str) -> str:
     out = _EXPQUOTE_ANY_RE.sub("", out)
     home = os.path.expanduser("~")
     if home and home != "/":
-        out = out.replace(home, "~")
+        out = re.sub(
+            r"""(?<![^\s`'"(<\[])""" + re.escape(home) + r"""(?=/|$|[\s`'">)\]])""",
+            "~",
+            out,
+        )
     return out
 
 

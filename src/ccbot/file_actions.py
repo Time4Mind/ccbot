@@ -22,6 +22,7 @@ from .utils import atomic_write_json
 logger = logging.getLogger(__name__)
 
 FILE_CALLBACK_PREFIX = CB_FILE_SEND
+PATH_CALLBACK_PREFIX = "path:"
 _REGISTRY_LIMIT = 2000
 
 
@@ -251,6 +252,13 @@ async def file_button_context_for_session(
     return RemoteFileButtonContext(references)
 
 
+def _file_buttons(stem: str, extension: str, token: str, trailing: str) -> str:
+    return (
+        f'{stem} <tg-button type="callback_data" data="{FILE_CALLBACK_PREFIX}{token}">{extension}</tg-button>'
+        f' <tg-button type="callback_data" data="{PATH_CALLBACK_PREFIX}{token}">📋 Путь</tg-button>{trailing}'
+    )
+
+
 def _button_for_path(
     raw_path: str, file_base_dir: FileButtonContext = None
 ) -> str | None:
@@ -267,10 +275,7 @@ def _button_for_path(
         display_path = Path(reference.name)
         stem = html.escape(display_path.stem)
         extension = html.escape(display_path.suffix.removeprefix("."))
-        return (
-            f'{stem} <tg-button type="callback_data" '
-            f'data="{FILE_CALLBACK_PREFIX}{token}">{extension}</tg-button>{trailing}'
-        )
+        return _file_buttons(stem, extension, token, trailing)
     try:
         candidate_path = Path(candidate).expanduser()
         if candidate_path.is_absolute():
@@ -290,10 +295,7 @@ def _button_for_path(
     token = _register(path)
     stem = html.escape(path.stem)
     extension = html.escape(path.suffix.removeprefix("."))
-    return (
-        f'{stem} <tg-button type="callback_data" '
-        f'data="{FILE_CALLBACK_PREFIX}{token}">{extension}</tg-button>{trailing}'
-    )
+    return _file_buttons(stem, extension, token, trailing)
 
 
 def add_file_buttons(text: str, file_base_dir: FileButtonContext = None) -> str:

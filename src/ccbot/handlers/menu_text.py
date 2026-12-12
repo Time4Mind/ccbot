@@ -119,7 +119,9 @@ def render_settings_group_text(user_id: int, screen: Screen) -> str:
                 "default_session_directory", ""
             )
             or "-"
-        ).replace(str(Path.home()), "~")
+        )
+        if Path(directory).is_relative_to(Path.home()):
+            directory = str(Path("~") / Path(directory).relative_to(Path.home()))
         return f"{body}\n\n`{directory}`"
     category = _category(screen)
     if category is None or len(category[1]) <= 1:

@@ -240,9 +240,10 @@ Telegram buttons from the actual OpenCode catalogue and then the selected
 model's effort variants. `OPENCODE_MODEL` sets the initial model and naming
 model used by CCBot. OpenCode launches outside CCBot use OpenCode's own config.
 
-The menu shows recorded OpenCode token usage. It also shows the shared Codex
-quota as `OpenCode · Codex` when both CLIs are verified to use the same local
-ChatGPT account. See the [OpenCode backend contract](doc/opencode-backend-spec.md).
+Below the account limits, the menu shows [OpenCode token usage](doc/opencode-backend-spec.md#opencode-token-usage)
+across recorded local sessions for today through the last refresh and the
+previous two calendar days in Moscow time. Shared `OpenCode · Codex` limits
+require a verified account match and a successful quota read.
 
 Archived sessions retain their original backend.
 Restoring an archive into a different backend performs a cross-agent pickup.

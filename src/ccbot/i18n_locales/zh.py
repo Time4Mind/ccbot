@@ -10,6 +10,8 @@ ZH: dict[str, str] = {
     "session.exit.crash": "代理进程因致命错误退出。",
     "session.exit.window_missing": "会话终端在机器人外部消失。",
     "session.exit.agent_exited": "代理进程已退出，终端返回了 shell。具体原因未知。",
+    "usage.daily.title": "🪙 Token 用量",
+    "usage.daily.today": "今天",
     "usage.native.tokens": "已记录的 {backend} 会话：{total} tokens（输入 {incoming}，输出 {outgoing}）。",
     "usage.native.unknown_quota": "此连接未提供账户配额和重置时间。",
     "auth.zcode.configure": "创建会话前，请在 ZCode 终端中配置模型访问。",
@@ -376,6 +378,8 @@ ZH: dict[str, str] = {
     "transfer.target_unavailable": "目标节点不可用。",
     "transfer.backend_unavailable": "目标节点没有此后端。",
     "transfer.failed": "❌ 会话转移失败：{error}",
+    "transfer.unsent": "❌ 转移期间未能发送请求 #{number}。",
+    "transfer.pending_lost": "未发送的请求数：{count}。",
     "transfer.context_limit": (
         "⚠ 目标会话已创建，但完整上下文无法放入。\n"
         "原因：{error}\n\n完整上下文：`{path}`"

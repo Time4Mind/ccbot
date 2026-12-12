@@ -353,7 +353,18 @@ def to_rich_markdown(text: str, *, file_base_dir: FileButtonContext = None) -> s
         text,
     )
     text = _sub_wrap_tables(text)
-    return _multiline_shell_fences_to_code(text)
+    rendered = _multiline_shell_fences_to_code(text)
+    # Optional controls must never push a previously valid card over budget.
+    if (
+        len(rendered.encode("utf-8")) > RICH_MAX_CHARS
+        or rendered.count("<tg-button ") > 100
+    ):
+        rendered = re.sub(
+            r' <tg-button type="callback_data" data="path:[0-9a-f]{20}">📋 Путь</tg-button>',
+            "",
+            rendered,
+        )
+    return rendered
 
 
 def _input_rich_message(markdown: str, photo_ref: str | None = None) -> dict[str, Any]:

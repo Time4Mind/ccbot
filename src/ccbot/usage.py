@@ -364,7 +364,7 @@ def format_usage_breakdown_compact(
 ) -> str:
     """Render one compact quota table; absent values are always ``-``."""
     from .codex_usage import CodexUsageInfo
-    from .i18n import t
+    from .i18n import t, get_user_lang
     from .terminal_parser import UsageInfo, extract_usage_breakdown
 
     age_minutes = max(0, int(age_seconds // 60))
@@ -418,7 +418,20 @@ def format_usage_breakdown_compact(
                 else (label, "-", "-", "-", "-")
             ]
         )
-        if info.total_tokens is not None:
+        if isinstance(info, OpenCodeUsageInfo) and info.daily:
+            result += "\n\n" + t(user_id, "usage.daily.title")
+            for i, (day, count) in enumerate(info.daily):
+                amount = _compact_token_count(count)
+                if get_user_lang(user_id) == "ru":
+                    amount = (
+                        amount.replace(".", ",")
+                        .replace("M", " млн")
+                        .replace("K", " тыс.")
+                        .replace("B", " млрд")
+                    )
+                suffix = "  " + t(user_id, "usage.daily.today") if i == 0 else ""
+                result += f"\n{day:%d.%m}  {amount}{suffix}"
+        elif info.total_tokens is not None:
             result += "\n\n" + t(
                 user_id,
                 "usage.native.tokens",

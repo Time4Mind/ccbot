@@ -12,6 +12,42 @@ from ccbot.telegram_rate_limit import (
 )
 
 
+async def test_auto_edits_match_complete_confirmed_payload(tmp_path):
+    limiter = PersistentEndpointRateLimiter(
+        token="test", cooldown_path=tmp_path / "cooldowns"
+    )
+    sent = []
+
+    async def edit(button, fail=False):
+        async def submit():
+            sent.append(button)
+            if fail:
+                raise TimeoutError
+            return True
+
+        data = {
+            "chat_id": 42,
+            "message_id": 9,
+            "text": "same",
+            "reply_markup": {
+                "inline_keyboard": [[{"text": "action", "callback_data": button}]]
+            },
+        }
+        return await limiter.process_request(
+            submit, (), {}, "editMessageText", data, None
+        )
+
+    with background_telegram_request():
+        await edit("a")
+        await edit("a")
+        await edit("b")
+        with pytest.raises(TimeoutError):
+            await edit("c", True)
+        await edit("b")
+    await edit("b")
+    assert sent == ["a", "b", "c", "b", "b"]
+
+
 async def _request(
     limiter: PersistentEndpointRateLimiter,
     callback: AsyncMock,

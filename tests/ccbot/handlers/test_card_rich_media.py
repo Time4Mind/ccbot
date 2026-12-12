@@ -228,6 +228,37 @@ async def test_changed_pane_uploads_and_atomically_replaces_file_id(
     assert state.last_photo_edit_ts == 10.0
 
 
+async def test_same_screenshot_must_not_hide_changed_actions(monkeypatch):
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+    _wire_session(monkeypatch)
+    edit = AsyncMock(return_value=None)
+    monkeypatch.setattr(card_rich_media.rich, "edit_rich_message", edit)
+    monkeypatch.setattr(
+        card_rich_media, "_capture_pane_png", AsyncMock(return_value=(b"same", "hash"))
+    )
+    state = CardState(
+        msg_id=9,
+        is_rich_media_msg=True,
+        rich_media_file_id="cached",
+        last_pane_hash="hash",
+        last_rendered="same",
+    )
+    buttons = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("Next", callback_data="page:2")]]
+    )
+    assert await card_rich_media.edit_rich_media_card(
+        SimpleNamespace(),
+        42,
+        state,
+        text="same",
+        reply_markup=buttons,
+        min_photo_interval=0,
+    )
+    assert edit.await_args.kwargs["reply_markup"] == buttons
+    assert edit.await_args.kwargs["photo"] == "cached"
+
+
 @pytest.mark.asyncio
 async def test_previous_exact_png_reuses_bounded_session_file_id_cache(
     monkeypatch: pytest.MonkeyPatch,

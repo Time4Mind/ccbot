@@ -232,15 +232,47 @@ def _enqueue(
     return True
 
 
+def enqueue_transferred(update: Update, context: Any, window_id: str) -> bool:
+    """Admit original Telegram updates into the destination's normal FIFO."""
+    if not window_id or not update.message:
+        return False
+    handlers: dict[str, InboundProcessor] = {
+        "voice": _run_voice,
+        "document": _run_document,
+        "photo": _run_photo,
+        "text": _run_text,
+    }
+    for kind, processor in handlers.items():
+        if getattr(update.message, kind, None):
+            if kind == "text" and (update.message.text or "").startswith("/"):
+                kind, processor = "command", _run_command
+            return _enqueue(
+                update,
+                context,
+                kind=kind,
+                processor=processor,
+                target_window_id=window_id,
+            )
+    return False
+
+
 def _capture_pending_transfer(
-    update: Update, context: ContextTypes.DEFAULT_TYPE
+    update: Update, context: ContextTypes.DEFAULT_TYPE, session_id: str | None = None
 ) -> bool:
     """Keep requests off the source session while a target is starting."""
     from ..input_recovery import input_recovery
 
     if input_recovery.duplicate(update):
         return True
-    return capture_transfer_message(update, context)
+    user = update.effective_user
+    if user is None:
+        return False
+    if session_id is None:
+        active = session_manager.get_active_session(user.id)
+        if active is None:
+            return False
+        session_id = active.id
+    return capture_transfer_message(update, context, session_id=session_id)
 
 
 async def text_intake_handler(
@@ -256,8 +288,6 @@ async def text_intake_handler(
         # Folder names are control-plane input. Do not pin them to the active
         # session or schedule its card below the directory browser.
         return await text_handler(update, context)
-    if not is_dot and _capture_pending_transfer(update, context):
-        return True
     if user is not None and get_flow(user.id) is not None:
         return await text_handler(update, context)
     target_wid = None
@@ -275,6 +305,10 @@ async def text_intake_handler(
             and target.state in ("active", "idle")
         ):
             target_wid = target.window_id
+        if _capture_pending_transfer(
+            update, context, target.id if target_wid and target else None
+        ):
+            return True
     if _enqueue(
         update,
         context,
@@ -339,6 +373,7 @@ async def unsupported_intake_handler(
 
 
 __all__ = [
+    "enqueue_transferred",
     "command_intake_handler",
     "document_intake_handler",
     "photo_intake_handler",

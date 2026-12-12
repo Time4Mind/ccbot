@@ -10,6 +10,47 @@ from ccbot.session import Session, SessionManager
 from ccbot.usage import context_pct_for_session, parse_session_usage
 
 
+async def test_local_usage_by_moscow_completion_day(monkeypatch, opencode_native):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from ccbot import opencode_usage as usage, i18n
+    from ccbot.session import session_manager
+    from ccbot.usage import format_usage_breakdown_compact
+
+    db, _, wd = opencode_native
+    sid = "ses_ccbotAcceptance123"
+    row = SimpleNamespace(
+        backend="opencode", claude_session_id=sid, node_id="local", workdir=str(wd)
+    )
+    monkeypatch.setattr(session_manager, "sessions", {"a": row, "b": row})
+    monkeypatch.setattr(usage, "_shared_account", lambda: None)
+    monkeypatch.setattr(i18n, "get_user_lang", lambda uid: "ru")
+    now = datetime(2026, 12, 12, 1, tzinfo=timezone.utc)
+    for i, (day, hour, n) in enumerate(
+        [(9, 20, 900), (9, 21, 111), (11, 20, 222), (11, 21, 333), (12, 4, 800)]
+    ):
+        end = int(datetime(2026, 12, day, hour, tzinfo=timezone.utc).timestamp() * 1000)
+        data = {
+            "role": "assistant",
+            "modelId": "test",
+            "time": {"created": end - 7200000, "completed": end},
+            "tokens": {"input": n - 6, "output": 3, "cache": {"read": 2, "write": 1}},
+        }
+        db.execute(
+            "INSERT INTO message VALUES (?,?,?,?,?)",
+            (f"msg{i}", sid, end - 7200000, end, json.dumps(data)),
+        )
+    db.commit()
+    result = await usage.fetch_usage(now=now)
+    text = format_usage_breakdown_compact(42, result)
+    assert [line.split()[:2] for line in text.splitlines() if ".12" in line] == [
+        ["12.12", "333"],
+        ["11.12", "222"],
+        ["10.12", "111"],
+    ]
+    assert "666" not in text
+
+
 @pytest.mark.parametrize("language", ["en", "ru", "zh"])
 def test_opencode_usage_labels_its_own_recorded_sessions(monkeypatch, language):
     from ccbot import i18n

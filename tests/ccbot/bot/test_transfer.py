@@ -205,7 +205,10 @@ async def test_finish_transfer_archives_source_and_binds_target_queue(monkeypatc
     complete = Mock(return_value=target)
     monkeypatch.setattr(transfer.session_manager, "complete_context_transfer", complete)
     monkeypatch.setattr(
-        transfer, "bind_transfer_queue", lambda _uid, delivery: delivery
+        transfer, "bind_transfer_queue", lambda _uid, delivery, **kwargs: delivery
+    )
+    monkeypatch.setattr(
+        transfer.session_manager, "get_active_session", lambda uid: target
     )
     paint = AsyncMock()
     monkeypatch.setattr(transfer, "paint_card_on_carrier", paint)
@@ -230,3 +233,49 @@ async def test_finish_transfer_archives_source_and_binds_target_queue(monkeypatc
         target_context_path="",
     )
     paint.assert_awaited_once_with(bot, 42, target, 91)
+
+
+async def test_confirmation_ui_timeout_cannot_strand_queue(monkeypatch):
+    from telegram.error import TimedOut
+    from ccbot.transfer_queue import reset_transfer_queues_for_test
+
+    source = _session()
+    ctx = _context()
+    ctx.user_data.update(
+        {
+            transfer.SOURCE_SESSION_KEY: source.id,
+            transfer.TARGET_NODE_KEY: "n",
+            transfer.TARGET_BACKEND_KEY: "codex",
+        }
+    )
+    monkeypatch.setattr(transfer.session_manager, "get_session", lambda sid: source)
+    monkeypatch.setattr(
+        transfer.session_manager,
+        "start_context_transfer",
+        Mock(return_value=SimpleNamespace(id="t")),
+    )
+    monkeypatch.setattr(transfer, "safe_edit", AsyncMock(side_effect=TimedOut()))
+    start = Mock()
+    monkeypatch.setattr(transfer, "_schedule_transfer", start)
+    try:
+        await transfer.handle(_query(CB_TR_CONFIRM), ctx, SimpleNamespace(id=42))
+        assert start.call_args.kwargs["transfer_id"] == "t"
+    finally:
+        reset_transfer_queues_for_test()
+
+
+async def test_transfer_forwards_original_media_with_pinned_target(monkeypatch):
+    from ccbot.bot import inbound
+    from ccbot.session import session_manager
+
+    target = _session()
+    target.window_id = "@33"
+    target.id = "dest"
+    monkeypatch.setattr(session_manager, "find_session_by_window", lambda w: target)
+    route = Mock(return_value=True)
+    monkeypatch.setattr(inbound, "_enqueue", route)
+    for kind in ("voice", "photo", "document"):
+        update = SimpleNamespace(message=SimpleNamespace(text=None, **{kind: object()}))
+        assert inbound.enqueue_transferred(update, _context(), target.window_id)
+        assert route.call_args.kwargs["kind"] == kind
+        assert route.call_args.kwargs["target_window_id"] == target.window_id

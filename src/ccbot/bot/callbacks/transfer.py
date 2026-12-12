@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from telegram import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
 from ...handlers.callback_data import (
@@ -28,6 +29,7 @@ from ...transfer_queue import (
     begin_transfer_queue,
     bind_transfer_queue,
     cancel_transfer_queue,
+    has_transfer_queue,
 )
 from ...transfer_runtime import get_node_runtime
 from .._common import open_sessions_in_place, set_view
@@ -143,15 +145,14 @@ def _clear_flow_state(context: ContextTypes.DEFAULT_TYPE) -> None:
         context.user_data.pop(key, None)
 
 
-async def _local_delivery(update: Any, context: Any, window_id: str) -> bool:
-    """Route queued local prompts through the normal text handler."""
-    if not getattr(update, "message", None) or not getattr(
-        update.message, "text", None
-    ):
-        return False
-    from .._messages_text import text_handler
-
-    return await text_handler(update, context, pinned_wid=window_id)
+async def _failed(bot: Any, user_id: int, transfer_id: str, error: str) -> None:
+    count = cancel_transfer_queue(user_id, transfer_id)
+    if transfer_id in session_manager.transfers:
+        session_manager.fail_context_transfer(transfer_id, error)
+    text = t(user_id, "transfer.failed", error=error)
+    if count:
+        text += "\n" + t(user_id, "transfer.pending_lost", count=count)
+    await safe_send(bot, user_id, text)
 
 
 async def _finish_transfer(
@@ -163,6 +164,7 @@ async def _finish_transfer(
 ) -> None:
     transfer = session_manager.transfers.get(transfer_id)
     if transfer is None:
+        await _failed(bot, user_id, transfer_id, t(user_id, "transfer.unavailable"))
         return
     source = session_manager.get_session(transfer.source_session_id)
     runtime = get_node_runtime(transfer.target_node_id)
@@ -172,14 +174,12 @@ async def _finish_transfer(
             if runtime is None
             else "Source session is no longer live"
         )
-        session_manager.fail_context_transfer(transfer_id, error)
-        cancel_transfer_queue(user_id)
-        await safe_send(bot, user_id, t(user_id, "transfer.failed", error=error))
+        await _failed(bot, user_id, transfer_id, error)
         return
 
-    transfer.state = "starting"
-    session_manager.save_state()
     try:
+        transfer.state = "starting"
+        session_manager.save_state()
         if not transfer.context_path:
             context_path = await asyncio.to_thread(
                 build_full_import_context, source, transfer.target_backend
@@ -201,17 +201,22 @@ async def _finish_transfer(
             target_agent_session_id=result.target_agent_session_id,
             target_context_path=result.target_context_path,
         )
-        delivery = result.delivery
-        if delivery is None and target.node_id == "local" and target.window_id:
+    except Exception as exc:
+        logger.exception("context transfer failed transfer=%s", transfer_id)
+        await _failed(bot, user_id, transfer_id, str(exc))
+        return
 
-            async def local_delivery(update: Any, context: Any) -> bool:
-                return await _local_delivery(update, context, target.window_id)
+    async def deliver(update: Any, context: Any) -> bool:
+        if target.window_id:
+            if session_manager.find_session_by_window(target.window_id) is not target:
+                return False
+            from ..inbound import enqueue_transferred
 
-            delivery = local_delivery
-        if delivery is not None:
-            bind_transfer_queue(user_id, delivery)
-        else:
-            cancel_transfer_queue(user_id)
+            return enqueue_transferred(update, context, target.window_id)
+        return await result.delivery(update, context) if result.delivery else False
+
+    bind_transfer_queue(user_id, deliver, transfer_id=transfer_id, target_id=target.id)
+    try:
         if result.context_error:
             await safe_send(
                 bot,
@@ -224,15 +229,15 @@ async def _finish_transfer(
                 ),
             )
         message = getattr(query, "message", None)
-        if message is not None:
+        if (
+            message is not None
+            and session_manager.get_active_session(user_id) is target
+        ):
             await paint_card_on_carrier(bot, user_id, target, message.message_id)
         else:
             await safe_send(bot, user_id, t(user_id, "transfer.ready"))
-    except Exception as exc:
-        logger.exception("context transfer failed transfer=%s", transfer_id)
-        session_manager.fail_context_transfer(transfer_id, str(exc))
-        cancel_transfer_queue(user_id)
-        await safe_send(bot, user_id, t(user_id, "transfer.failed", error=str(exc)))
+    except TelegramError:
+        logger.exception("ready transfer notification failed transfer=%s", transfer_id)
 
 
 def _schedule_transfer(
@@ -296,7 +301,6 @@ async def handle(
         return True
 
     if data == CB_TR_CANCEL:
-        cancel_transfer_queue(user.id)
         _clear_flow_state(context)
         await open_sessions_in_place(query, context.bot, user.id)
         await query.answer(t(user.id, "transfer.cancelled"))
@@ -390,16 +394,20 @@ async def handle(
         except (OSError, ValueError, KeyError) as exc:
             await query.answer(str(exc), show_alert=True)
             return True
-        begin_transfer_queue(user.id, transfer.id)
+        if has_transfer_queue(user.id, transfer.id):
+            await query.answer(t(user.id, "transfer.started"))
+            return True
+        begin_transfer_queue(user.id, transfer.id, source_id=source.id)
         _clear_flow_state(context)
-        await safe_edit(query, t(user.id, "transfer.started"), reply_markup=None)
-        await query.answer()
-        _schedule_transfer(
-            user_id=user.id,
-            bot=context.bot,
-            query=query,
-            transfer_id=transfer.id,
-        )
+        try:
+            await safe_edit(query, t(user.id, "transfer.started"), reply_markup=None)
+            await query.answer()
+        except TelegramError:
+            logger.warning("transfer acknowledgement failed id=%s", transfer.id)
+        finally:
+            _schedule_transfer(
+                user_id=user.id, bot=context.bot, query=query, transfer_id=transfer.id
+            )
         return True
 
     return False

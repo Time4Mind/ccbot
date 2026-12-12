@@ -271,7 +271,9 @@ class NodeSessionStateMixin:
         transfer.target_session_id = target.id
         transfer.state = "ready"
         transfer.error = context_error
-        self.set_selected_node(user_id, transfer.target_node_id)
-        self.set_active_session(user_id, target.id)
+        # Completion must not steal focus from a different selected session.
+        if self.active_sessions.get(user_id) in (None, source.id):
+            self.set_selected_node(user_id, transfer.target_node_id)
+            self.set_active_session(user_id, target.id)
         self.save_state()
         return target

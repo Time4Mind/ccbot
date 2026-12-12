@@ -10,6 +10,8 @@ EN: dict[str, str] = {
     "session.exit.crash": "The agent terminated with a fatal process error.",
     "session.exit.window_missing": "The session terminal disappeared outside the bot.",
     "session.exit.agent_exited": "The agent process exited and the terminal returned to its shell. The exact cause is unavailable.",
+    "usage.daily.title": "🪙 Token usage",
+    "usage.daily.today": "today",
     "usage.native.tokens": "Recorded {backend} sessions: {total} tokens (input {incoming}, output {outgoing}).",
     "usage.native.unknown_quota": "Account quotas and reset times are not reported for this connection.",
     "auth.zcode.configure": "Configure model access in the ZCode terminal before starting a session.",
@@ -459,6 +461,8 @@ EN: dict[str, str] = {
     "transfer.target_unavailable": "The target node is unavailable.",
     "transfer.backend_unavailable": "This backend is unavailable on the target node.",
     "transfer.failed": "❌ Session transfer failed: {error}",
+    "transfer.unsent": "❌ Request #{number} was not delivered during transfer.",
+    "transfer.pending_lost": "Unsent requests: {count}.",
     "transfer.context_limit": (
         "⚠ The target session was created, but the full context did not fit.\n"
         "Reason: {error}\n\nFull context: `{path}`"

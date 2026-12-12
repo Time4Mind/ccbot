@@ -143,7 +143,10 @@ def _format_setting_value(user_id: int, value_key: str, cur: object) -> str:
     if value_key == "default_session_enabled":
         return t(user_id, "screens.on") if cur else t(user_id, "screens.off")
     if value_key == "default_session_directory":
-        return str(cur).replace(str(Path.home()), "~") or "-"
+        path = Path(str(cur))
+        if path.is_relative_to(Path.home()):
+            return str(Path("~") / path.relative_to(Path.home()))
+        return str(cur) or "-"
     return str(cur) if cur is not None else "?"
 
 

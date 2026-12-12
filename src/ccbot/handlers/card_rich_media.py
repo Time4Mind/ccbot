@@ -186,7 +186,13 @@ async def edit_rich_media_card(
             # A real capture confirmed that the existing Telegram image is
             # still current. Advance both throttles without uploading it.
             pane_hash = captured_hash
-            if captured_hash == state.last_pane_hash and text == state.last_rendered:
+            # A matching PNG and body do not confirm the button callbacks.
+            # The transport compares the complete request when markup is present.
+            if (
+                reply_markup is None
+                and captured_hash == state.last_pane_hash
+                and text == state.last_rendered
+            ):
                 state.last_photo_edit_ts = time.monotonic()
                 return True
             reused_cached_pane = True

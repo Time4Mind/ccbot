@@ -6,9 +6,8 @@ project_dir="$(cd "$(dirname "$0")/.." && pwd)"
 user_home="${HOME:?HOME must be set}"
 expected_project_dir="${CCBOT_STAGING_PROJECT_DIR:-${user_home}/pet_projects/ccbot-staging}"
 production_dir="${CCBOT_PRODUCTION_DIR:-${user_home}/.ccbot}"
-production_codex_home="${CCBOT_PRODUCTION_CODEX_HOME:-${user_home}/.codex}"
 staging_dir="${CCBOT_STAGING_DIR:-${user_home}/.ccbot-staging}"
-staging_codex_home="${CCBOT_STAGING_CODEX_HOME:-${user_home}/.codex-staging}"
+staging_codex_home="${user_home}/.codex"
 label="com.ccbot.staging"
 domain="gui/$(id -u)"
 plist_path="${user_home}/Library/LaunchAgents/${label}.plist"
@@ -46,12 +45,42 @@ require_isolation() {
         || die "refusing to run outside the staging worktree: ${project_dir}"
     [ "$staging_dir" = "${user_home}/.ccbot-staging" ] \
         || die "unexpected staging dir: ${staging_dir}"
-    [ "$staging_codex_home" = "${user_home}/.codex-staging" ] \
-        || die "unexpected staging CODEX_HOME: ${staging_codex_home}"
     [ "$staging_dir" != "$production_dir" ] \
         || die "staging CCBOT_DIR points at production"
-    [ "$staging_codex_home" != "$production_codex_home" ] \
-        || die "staging CODEX_HOME points at production"
+    [ ! -L "$staging_dir" ] && [ ! -L "$staging_dir/tmux" ] \
+        || die "unexpected staging state or socket symlink"
+}
+
+check_profile() {
+    local key actual
+    for key in CODEX_HOME CCBOT_CODEX_SESSIONS_PATH CCBOT_DIR TMUX_SESSION_NAME TMUX_TMPDIR HOME; do
+        actual="$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:${key}" "$plist_path")"
+        case "$key" in
+            CODEX_HOME) [ "$actual" = "$staging_codex_home" ] ;;
+            CCBOT_CODEX_SESSIONS_PATH) [ "$actual" = "$staging_codex_home/sessions" ] ;;
+            CCBOT_DIR) [ "$actual" = "$staging_dir" ] ;;
+            TMUX_SESSION_NAME) [ "$actual" = ccbot-staging ] ;;
+            TMUX_TMPDIR) [ "$actual" = "$staging_dir/tmux" ] ;;
+            HOME) [ "$actual" = "$staging_dir/workspaces" ] ;;
+        esac || die "unexpected $key in staging plist; stop staging and run configure"
+    done
+}
+
+sync_staging_tmux() {
+    # A running tmux server retains the environment from its first launch.
+    local socket="$staging_dir/tmux/tmux-$(id -u)/default"
+    [ -S "$socket" ] || return 0
+    [ ! -L "$socket" ] && [ ! -L "${socket%/*}" ] || die 'unexpected staging socket link'
+    local -a tm=(env -u TMUX -u TMUX_PANE tmux -S "$socket")
+    [ "$("${tm[@]}" list-sessions -F '#{session_name}')" = ccbot-staging ] \
+        || die 'unexpected tmux sessions on staging socket'
+    local scope
+    for scope in global session; do
+        local -a args=(-g)
+        if [ "$scope" = session ]; then args=(-t '=ccbot-staging'); fi
+        "${tm[@]}" set-environment "${args[@]}" CODEX_HOME "$staging_codex_home"
+        "${tm[@]}" set-environment "${args[@]}" CCBOT_CODEX_SESSIONS_PATH "$staging_codex_home/sessions"
+    done
 }
 
 require_credentials() {
@@ -118,14 +147,12 @@ install_staging() {
     mkdir -p \
         "$staging_dir/logs" \
         "$staging_dir/tmux" \
-        "$staging_dir/workspaces" \
-        "$staging_codex_home"
+        "$staging_dir/workspaces"
     chmod 700 \
         "$staging_dir" \
         "$staging_dir/logs" \
         "$staging_dir/tmux" \
-        "$staging_dir/workspaces" \
-        "$staging_codex_home"
+        "$staging_dir/workspaces"
     if [ ! -f "$env_path" ]; then
         cp "${project_dir}/scripts/staging.env.example" "$env_path"
     fi
@@ -142,7 +169,9 @@ start_staging() {
     require_credentials
     [ -x "${project_dir}/.venv/bin/ccbot" ] || die "run install first"
     [ -f "$plist_path" ] || die "run install first"
+    check_profile
     validate_telegram
+    sync_staging_tmux
     if service_loaded; then
         launchctl kickstart -k "${domain}/${label}"
     else
@@ -188,6 +217,7 @@ doctor_staging() {
     require_isolation
     [ -f "$plist_path" ] || die "missing installed plist"
     plutil -lint "$plist_path" >/dev/null
+    check_profile
     [ -x "${project_dir}/.venv/bin/ccbot" ] || die "staging venv is missing"
     [ ! -e "${staging_dir}/ccbot.lock" ] || {
         [ "${staging_dir}/ccbot.lock" != "${production_dir}/ccbot.lock" ] \
@@ -212,6 +242,12 @@ logs_staging() {
 }
 
 case "${1:-status}" in
+    configure)
+        require_isolation
+        if service_loaded; then die 'stop staging before reconfiguring'; fi
+        require_credentials
+        render_plist
+        check_profile ;;
     install) install_staging ;;
     start) start_staging ;;
     stop) stop_staging ;;
@@ -219,5 +255,5 @@ case "${1:-status}" in
     status) status_staging ;;
     doctor) doctor_staging ;;
     logs) logs_staging ;;
-    *) die "usage: $0 {install|start|stop|restart|status|doctor|logs}" ;;
+    *) die "usage: $0 {install|configure|start|stop|restart|status|doctor|logs}" ;;
 esac

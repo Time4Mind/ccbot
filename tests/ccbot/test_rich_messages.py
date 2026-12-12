@@ -290,7 +290,8 @@ class TestToRichMarkdown:
         assert str(path) not in out
         assert out.startswith("weekly report ")
         assert '<tg-button type="callback_data"' in out
-        assert out.endswith(">csv</tg-button>")
+        assert '>csv</tg-button> <tg-button type="callback_data" data="path:' in out
+        assert out.endswith(">📋 Путь</tg-button>")
         assert 'style="link"' not in out
 
     def test_local_markdown_link_becomes_file_button(self, tmp_path: Path) -> None:
@@ -302,7 +303,8 @@ class TestToRichMarkdown:
         assert str(path) not in out
         assert out.startswith("artifact ")
         assert '<tg-button type="callback_data"' in out
-        assert out.endswith(">pdf</tg-button>")
+        assert '>pdf</tg-button> <tg-button type="callback_data" data="path:' in out
+        assert out.endswith(">📋 Путь</tg-button>")
         assert 'style="link"' not in out
 
     def test_file_path_inside_fenced_code_is_not_rewritten(

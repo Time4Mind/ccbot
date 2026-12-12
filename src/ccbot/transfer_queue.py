@@ -31,36 +31,35 @@ class QueuedTransferRequest:
 class TransferFlow:
     user_id: int
     transfer_id: str
+    session_id: str = ""
     entries: deque[QueuedTransferRequest] = field(default_factory=deque)
     next_sequence: int = 1
     drain_task: asyncio.Task[None] | None = None
     delivery: TransferDelivery | None = None
 
 
-_flows: dict[int, TransferFlow] = {}
+_flows: dict[tuple[int, str], TransferFlow] = {}
 
 
-def begin_transfer_queue(user_id: int, transfer_id: str) -> TransferFlow:
-    """Open or retain the queue for one user's in-progress transfer."""
-    flow = _flows.get(user_id)
-    if flow is None or flow.transfer_id != transfer_id:
-        flow = TransferFlow(user_id=user_id, transfer_id=transfer_id)
-        _flows[user_id] = flow
-    return flow
+def begin_transfer_queue(
+    user_id: int, transfer_id: str, *, source_id: str = ""
+) -> TransferFlow:
+    return _flows.setdefault(
+        (user_id, transfer_id), TransferFlow(user_id, transfer_id, source_id)
+    )
 
 
-def has_transfer_queue(user_id: int) -> bool:
-    return user_id in _flows
+def has_transfer_queue(user_id: int, transfer_id: str) -> bool:
+    return (user_id, transfer_id) in _flows
 
 
 def pending_transfer_count(user_id: int) -> int:
-    flow = _flows.get(user_id)
-    return len(flow.entries) if flow is not None else 0
+    return sum(len(f.entries) for f in _flows.values() if f.user_id == user_id)
 
 
-def cancel_transfer_queue(user_id: int) -> int:
+def cancel_transfer_queue(user_id: int, transfer_id: str) -> int:
     """Drop a transfer queue and return the number of unsent requests."""
-    flow = _flows.pop(user_id, None)
+    flow = _flows.pop((user_id, transfer_id), None)
     if flow is None:
         return 0
     if flow.drain_task is not None and not flow.drain_task.done():
@@ -68,7 +67,9 @@ def cancel_transfer_queue(user_id: int) -> int:
     return len(flow.entries)
 
 
-def capture_transfer_message(update: Update, context: Any) -> bool:
+def capture_transfer_message(
+    update: Update, context: Any, *, session_id: str = ""
+) -> bool:
     """Capture a normal prompt while transfer startup is in progress.
 
     Navigation and recovery commands stay in the ordinary router. They must
@@ -78,7 +79,14 @@ def capture_transfer_message(update: Update, context: Any) -> bool:
     message = update.message
     if user is None or message is None:
         return False
-    flow = _flows.get(user.id)
+    flow = next(
+        (
+            f
+            for f in _flows.values()
+            if f.user_id == user.id and f.session_id == session_id
+        ),
+        None,
+    )
     if flow is None:
         return False
     text = (getattr(message, "text", None) or "").strip()
@@ -124,25 +132,41 @@ async def _drain(user_id: int, flow: TransferFlow) -> None:
                     flow.transfer_id,
                     entry.sequence,
                 )
+                from .handlers.message_sender import safe_send
+                from .i18n import t
+
+                try:
+                    await safe_send(
+                        entry.context.bot,
+                        user_id,
+                        t(
+                            user_id,
+                            "transfer.unsent",
+                            number=entry.update.message.message_id
+                            if entry.update.message
+                            else entry.sequence,
+                        ),
+                    )
+                except Exception:
+                    logger.exception("Transfer rejection notification failed")
     finally:
-        if _flows.get(user_id) is flow:
-            if flow.entries and flow.delivery is None:
-                flow.drain_task = None
-            else:
-                _flows.pop(user_id, None)
+        key = (user_id, flow.transfer_id)
+        if _flows.get(key) is flow:
+            _flows.pop(key)
         flow.drain_task = None
 
 
 def bind_transfer_queue(
-    user_id: int, delivery: TransferDelivery
+    user_id: int, delivery: TransferDelivery, *, transfer_id: str, target_id: str
 ) -> asyncio.Task[None] | None:
     """Mark the target ready and start ordered delivery."""
-    flow = _flows.get(user_id)
+    flow = _flows.get((user_id, transfer_id))
     if flow is None:
         return None
-    flow.delivery = delivery
     if flow.drain_task is not None and not flow.drain_task.done():
         return flow.drain_task
+    flow.delivery = delivery
+    flow.session_id = target_id
     flow.drain_task = asyncio.create_task(
         _drain(user_id, flow), name=f"transfer-queue:{user_id}:{flow.transfer_id}"
     )

@@ -168,8 +168,9 @@ ccbot hook --install --backend opencode
 加载模型，随后显示该模型的推理强度选项。`OPENCODE_MODEL` 设置从 CCBot 启动时
 的初始模型，也用于自动命名。直接启动 OpenCode 时使用其自身配置。
 
-菜单显示已记录的 OpenCode token 用量。确认两个本地 CLI 使用同一 ChatGPT
-账号时，也会显示共享的 `OpenCode · Codex` 配额。见 [OpenCode 后端说明](doc/opencode-backend-spec.md)。
+菜单在配额下方按莫斯科时间分别显示今天（截至上次刷新）、昨天和前天所有已记录的本地
+[OpenCode 会话的 token 用量](doc/opencode-backend-spec.md#opencode-token-usage)。
+确认两个客户端使用同一 ChatGPT 账号且能获取配额数据时，菜单还会显示 `OpenCode · Codex` 共享配额。
 
 跨后端恢复归档会在目标后端创建原生会话，并传递原会话的有限上下文。
 

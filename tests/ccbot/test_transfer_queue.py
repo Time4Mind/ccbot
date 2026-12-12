@@ -49,9 +49,33 @@ async def test_transfer_queue_drains_in_fifo_order_after_target_ready():
         delivered.append(update.message.text)
         return True
 
-    task = bind_transfer_queue(42, deliver)
+    task = bind_transfer_queue(42, deliver, transfer_id="transfer1", target_id="dest")
     assert task is not None
     await task
 
     assert delivered == ["first", "second"]
     assert pending_transfer_count(42) == 0
+
+
+async def test_two_transfers_route_by_source_and_late_completion():
+    ctx = SimpleNamespace()
+    begin_transfer_queue(42, "t1", source_id="A")
+    assert capture_transfer_message(_update("one"), ctx, session_id="A")
+    assert not capture_transfer_message(_update("other"), ctx, session_id="B")
+    begin_transfer_queue(42, "t2", source_id="B")
+    assert capture_transfer_message(_update("two"), ctx, session_id="B")
+    seen = []
+
+    async def deliver(update, context):
+        seen.append(update.message.text)
+        return True
+
+    task = bind_transfer_queue(42, deliver, transfer_id="t1", target_id="X")
+    assert task
+    assert capture_transfer_message(_update("three"), ctx, session_id="X")
+    await task
+    assert seen == ["one", "three"]
+    task = bind_transfer_queue(42, deliver, transfer_id="t2", target_id="Y")
+    assert task
+    await task
+    assert seen == ["one", "three", "two"]

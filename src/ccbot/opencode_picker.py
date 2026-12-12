@@ -111,13 +111,19 @@ async def prepare_picker(
             if picker.busy or picker.phase == phase:
                 return picker.prompt, UI_NAME
         try:
-            if picker and picker.session_id == sess.id:
+            if (
+                picker
+                and picker.session_id == sess.id
+                and time.monotonic() - picker.created < 900
+            ):
                 models = picker.models
                 pane = await capture_session_pane(sess)
             else:
                 models, pane = await asyncio.gather(
                     load_catalogue(sess), capture_session_pane(sess)
                 )
+                if phase == "model":
+                    models = await _available_in_dialog(sess, models, pane)
             identity = model_identity(pane, models)
             model = next(
                 (m for m in models if identity and m.name == identity[0]), None
@@ -281,6 +287,65 @@ def _filtered_choices(
             # An unknown row might be selectable. Don't count past it.
             break
     return choices if choices.count(expected) == 1 else []
+
+
+async def _available_in_dialog(
+    sess: Session, models: tuple[ModelChoice, ...], pane: str
+) -> tuple[ModelChoice, ...]:
+    """The running TUI can predate the CLI config. Verify off-screen choices
+    in the native search box without selecting anything or pressing Enter.
+    """
+
+    def rows(screen: str) -> list[str]:
+        dialog = interactive_panel(screen)
+        if not dialog or dialog[0] != "Settings":
+            raise ValueError("Model dialog closed")
+        return [r.strip() for r in dialog[1].splitlines() if r.strip()]
+
+    def visible(lines: list[str], model: ModelChoice) -> bool:
+        return any(
+            _choice_from_row(r) == model.name
+            or r.lstrip("●◉›> ").casefold()
+            == f"{model.name} {model.provider}".casefold()
+            for r in lines[2:-1]
+        )
+
+    initial = rows(pane)
+    if len(initial) < 2:
+        raise ValueError("No model search box")
+    if initial[1] != "Search":
+        await _key(sess, "End")
+        await _key(sess, "C-u")
+        initial = rows(
+            await _wait(sess, lambda screen: rows(screen)[1:2] == ["Search"])
+        )
+    found = {m for m in models if visible(initial, m)}
+    for model in models:
+        if model in found:
+            continue
+        current = rows(await capture_session_pane(sess))
+        if len(current) < 2 or current[1] != "Search":
+            break
+        await _text(sess, model.name)
+        try:
+            for _ in range(8):
+                await asyncio.sleep(0.035)
+                filtered = rows(await capture_session_pane(sess))
+                if (
+                    len(filtered) > 1
+                    and filtered[1] == model.name
+                    and visible(filtered, model)
+                ):
+                    found.add(model)
+                    break
+        finally:
+            current = rows(await capture_session_pane(sess))
+            if len(current) > 1 and current[1] == model.name:
+                await _key(sess, "C-u")
+                await _wait(sess, lambda screen: rows(screen)[1:2] == ["Search"])
+    if not found:
+        raise ValueError("No confirmed models")
+    return tuple(m for m in models if m in found)
 
 
 def model_identity(

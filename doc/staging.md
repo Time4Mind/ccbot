@@ -1,16 +1,18 @@
 # Local Telegram staging bot
 
-This deployment is intentionally isolated from the production bot:
+The test bot has its own Telegram identity and runtime:
 
 - checkout: `~/pet_projects/ccbot-staging`
 - state: `~/.ccbot-staging`
-- Codex home: `~/.codex-staging`
 - tmux session: `ccbot-staging`
 - launchd label: `com.ccbot.staging`
 - Telegram token: a separate BotFather bot
 - process home / directory-browser root: `~/.ccbot-staging/workspaces`
 
-The manager refuses to run when any of these paths point at production.
+Both bots use the same local Codex installation and `~/.codex` profile,
+including login, settings, subscription limits and the native sessions directory.
+Start new test conversations in the staging workspace. Never resume a production
+conversation as a test. Keep bot state, Telegram credentials and tmux separate.
 
 ## Bootstrap
 
@@ -28,8 +30,11 @@ chmod 600 ~/.ccbot-staging/.env
 ./scripts/ccbot-staging.sh status
 ```
 
-The first Codex session may require a separate login because staging uses an
-isolated `CODEX_HOME`. Do not copy production auth or rollout state into it.
+For an existing installation, stop staging and remove the old `CODEX_HOME`
+and `CCBOT_CODEX_SESSIONS_PATH` overrides from `~/.ccbot-staging/.env`.
+Run `./scripts/ccbot-staging.sh configure`, then `doctor` and `start`. The
+launcher refreshes the profile paths for new windows on the staging tmux
+socket. No second login or credential copy is required.
 
 ## Operations
 
@@ -42,17 +47,5 @@ isolated `CODEX_HOME`. Do not copy production auth or rollout state into it.
 Production `com.ccbot`, `~/.ccbot`, the `ccbot` tmux session, and the primary
 checkout are outside this script's targets.
 
-## Snapshot production archives
-
-The importer copies complete JSONL records into staging and creates an archived
-Session record whose workdir is under the staging home. It never resumes against
-the production rollout file or production workdir. Stop staging before import:
-
-```bash
-./scripts/ccbot-staging.sh stop
-.venv/bin/python scripts/staging_import_archives.py --name "gmw summary" --allow-live-snapshot
-./scripts/ccbot-staging.sh start
-```
-
-Live production sessions require the explicit `--allow-live-snapshot` flag. The
-result is a point-in-time copy; subsequent staging turns append only to the copy.
+The legacy archive importer requires a separate Codex session store. Do not
+use it or resume previously imported snapshots with the shared profile.

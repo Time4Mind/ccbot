@@ -474,7 +474,9 @@ async def build_directory_browser(
         [InlineKeyboardButton(t(user_id, "btn.back"), callback_data=CB_DIR_CANCEL)]
     )
 
-    display_path = str(path) if remote else str(path).replace(str(Path.home()), "~")
+    display_path = str(path)
+    if not remote and Path(path).is_relative_to(Path.home()):
+        display_path = str(Path("~") / Path(path).relative_to(Path.home()))
     title = t(user_id, "dir.title")
     current = t(user_id, "dir.current", path=display_path)
     tail = t(user_id, "dir.empty") if not subdirs else t(user_id, "dir.hint")

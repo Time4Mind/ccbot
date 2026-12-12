@@ -38,7 +38,9 @@ CCBot launches the native TUI in its own window and uses `--session ses_...` for
 native resume. Input is gated on the native composer and a running OpenCode
 process. `/model` maps to `/models`, `/clear` maps to `/new`. The local model picker
 uses named Telegram buttons, like Codex, for the complete available native
-catalogue (`opencode models --verbose` in the session directory/configuration).
+catalogue (`opencode models --verbose` in the session directory/configuration)
+filtered against the running session's native dialog. A model added after
+startup appears only in sessions that can already select it.
 Recent models and the terminal viewport do not limit the catalogue. Large lists
 use named page buttons. A model is selected through its native search dialog;
 CCBot checks the exact filtered choice and verifies the applied model before
@@ -81,13 +83,28 @@ to the existing display names. Nonzero shell exit codes appear as tool errors;
 an explicit user abort closes pending tools as Interrupted rather than a
 provider failure. Native output truncation stays visible.
 
-Recorded token usage comes from native completed messages. When the local
-OpenCode OAuth account matches the verified local Codex account, the menu
-shows current Codex account limits under `OpenCode · Codex`. The quota is the
-shared account quota. If the accounts cannot be matched or the limits cannot
-be read, the menu can still show OpenCode's recorded tokens.
-
 Release acceptance requires repository checks plus real turns through
 the connected subscription: text in Russian and English, multiline input, file
 tools, continuation and native resume, stop/error recovery and card delivery.
 Passing synthetic tests alone does not satisfy that release acceptance.
+
+## OpenCode token usage
+
+Below the limits table the menu shows three daily totals, newest first:
+today through the last refresh and the two previous full calendar days in
+Moscow time (`Europe/Moscow`). Each completed assistant message counts once
+on the day it finished. Totals include input, output, cache reads and cache
+writes across all recorded local OpenCode sessions. For example:
+
+```text
+🪙 Расход токенов
+12.12   1,2 млн   сегодня
+11.12   3,8 млн
+10.12   2,4 млн
+```
+
+Each background refresh snapshots the local session IDs and working directories
+before reading the native store. New sessions enter the next refresh. Failed
+reads do not advance the cached result's timestamp. The separate `OpenCode · Codex`
+limits require a verified match between the local OpenCode and Codex accounts
+and a successful quota read. Token counts do not depend on shared limits.

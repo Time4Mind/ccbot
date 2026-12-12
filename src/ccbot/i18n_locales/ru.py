@@ -10,6 +10,8 @@ RU: dict[str, str] = {
     "session.exit.crash": "Процесс агента завершился с фатальной ошибкой.",
     "session.exit.window_missing": "Терминал сессии исчез вне штатного закрытия в боте.",
     "session.exit.agent_exited": "Процесс агента завершился, терминал вернулся в оболочку. Точная причина неизвестна.",
+    "usage.daily.title": "🪙 Расход токенов",
+    "usage.daily.today": "сегодня",
     "usage.native.tokens": "Учтённые сессии {backend}: {total} токенов (вход {incoming}, выход {outgoing}).",
     "usage.native.unknown_quota": "Квоты аккаунта и сроки сброса для этого подключения не предоставлены.",
     "auth.zcode.configure": "Настройте доступ к модели в терминале ZCode перед созданием сессии.",
@@ -442,6 +444,8 @@ RU: dict[str, str] = {
     "transfer.target_unavailable": "Целевая нода недоступна.",
     "transfer.backend_unavailable": "Этот бэкенд недоступен на целевой ноде.",
     "transfer.failed": "❌ Не удалось перенести сессию: {error}",
+    "transfer.unsent": "❌ Запрос №{number} не доставлен при переносе.",
+    "transfer.pending_lost": "Не отправлено запросов: {count}.",
     "transfer.context_limit": (
         "⚠ Целевая сессия создана, но весь контекст не поместился.\n"
         "Причина: {error}\n\nПолный контекст: `{path}`"

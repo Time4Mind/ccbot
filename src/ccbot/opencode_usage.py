@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from datetime import datetime, timedelta, date
+from pathlib import Path
+from zoneinfo import ZoneInfo
 from dataclasses import dataclass, field, replace
 
 from . import codex_usage
 from .codex_auth import cached_chatgpt_account_id
 from .opencode_runtime import oauth_account_id
 
-from .opencode_session_io import build_session_file_path, reported_usage
+from .opencode_store import open_store
+
+MSK = ZoneInfo("Europe/Moscow")
 
 
 @dataclass(frozen=True)
@@ -20,6 +26,7 @@ class OpenCodeUsageInfo:
     model: str = ""
     codex_quota: codex_usage.CodexUsageInfo | None = None
     codex_account: str | None = field(default=None, repr=False)
+    daily: tuple[tuple[date, int], ...] = ()
 
 
 def _shared_account() -> str | None:
@@ -43,42 +50,66 @@ def shared_quota_for_user(
     return None
 
 
-async def fetch_usage() -> OpenCodeUsageInfo:
+def _daily_usage(sessions: set[tuple[str, str]], now: datetime) -> OpenCodeUsageInfo:
+    days = {now.date() - timedelta(days=n): 0 for n in range(3)}
+    if not sessions:
+        return OpenCodeUsageInfo(daily=tuple(days.items()))
+    start = int(
+        (
+            now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=2)
+        ).timestamp()
+        * 1000
+    )
+    end = int(now.timestamp() * 1000)
+    roots: dict[str, set[Path]] = {}
+    for sid, cwd in sessions:
+        roots.setdefault(sid, set()).add(Path(cwd).resolve())
+    with open_store() as db:
+        for sid, dirs in roots.items():
+            owner = db.execute(
+                "SELECT directory FROM session WHERE id=?", (sid,)
+            ).fetchone()
+            if not owner or Path(owner["directory"]).resolve() not in dirs:
+                continue
+            for record in db.execute(
+                "SELECT data FROM message WHERE session_id=? AND time_updated>=?",
+                (sid, start),
+            ):
+                data = json.loads(record["data"])
+                completed = (data.get("time") or {}).get("completed")
+                if (
+                    data.get("role") != "assistant"
+                    or not completed
+                    or not start <= completed <= end
+                ):
+                    continue
+                tokens = data.get("tokens") or {}
+                cache = tokens.get("cache") or {}
+                day = datetime.fromtimestamp(completed / 1000, MSK).date()
+                days[day] += sum(
+                    int(value or 0)
+                    for value in (
+                        tokens.get("input"),
+                        tokens.get("output"),
+                        cache.get("read"),
+                        cache.get("write"),
+                    )
+                )
+    return OpenCodeUsageInfo(daily=tuple(days.items()))
+
+
+async def fetch_usage(*, now: datetime | None = None) -> OpenCodeUsageInfo:
     from .session import session_manager
 
-    def collect() -> OpenCodeUsageInfo:
-        total = incoming = outgoing = 0
-        seen: set[str] = set()
-        model = ""
-        found = False
-        for session in session_manager.sessions.values():
-            if (
-                session.backend != "opencode"
-                or not session.claude_session_id
-                or session.claude_session_id in seen
-                or session.node_id != "local"
-            ):
-                continue
-            seen.add(session.claude_session_id)
-            path = build_session_file_path(session.claude_session_id, session.workdir)
-            if path is None:
-                continue
-            data = reported_usage(path)
-            if not data["model"]:
-                continue
-            found = True
-            model = data["model"]
-            total += data["total_tokens"]
-            incoming += data["input_tokens"]
-            outgoing += data["output_tokens"]
-        return OpenCodeUsageInfo(
-            total if found else None,
-            incoming if found else None,
-            outgoing if found else None,
-            model,
-        )
-
-    info = await asyncio.to_thread(collect)
+    # Snapshot immutable values on the event loop, not live Session objects.
+    sessions = {
+        (s.claude_session_id, s.workdir)
+        for s in session_manager.sessions.values()
+        if s.backend == "opencode" and s.node_id == "local" and s.claude_session_id
+    }
+    info = await asyncio.to_thread(
+        _daily_usage, sessions, now.astimezone(MSK) if now else datetime.now(MSK)
+    )
     account = _shared_account()
     if account is None:
         return info

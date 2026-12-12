@@ -43,12 +43,53 @@ async def test_local_usage_by_moscow_completion_day(monkeypatch, opencode_native
     db.commit()
     result = await usage.fetch_usage(now=now)
     text = format_usage_breakdown_compact(42, result)
-    assert [line.split()[:2] for line in text.splitlines() if ".12" in line] == [
-        ["12.12", "333"],
-        ["11.12", "222"],
-        ["10.12", "111"],
+    assert [line for line in text.splitlines() if ".12" in line] == [
+        "| 12.12 (сегодня) | 333 |",
+        "| 11.12 | 222 |",
+        "| 10.12 | 111 |",
     ]
     assert "666" not in text
+
+
+@pytest.mark.parametrize(
+    ("language", "day", "tokens", "today", "amount"),
+    [
+        ("ru", "Дата (МСК)", "Токены", "сегодня", "1,2 млн"),
+        ("en", "Date (MSK)", "Tokens", "today", "1.2M"),
+        ("zh", "日期（莫斯科时间）", "Token 数", "今天", "1.2M"),
+    ],
+)
+def test_menu_has_two_separate_rich_tables(
+    monkeypatch, language, day, tokens, today, amount
+):
+    from datetime import date
+    from ccbot import i18n, rich
+    from ccbot.bot.callbacks import more_menu
+    from ccbot.opencode_usage import OpenCodeUsageInfo
+
+    info = OpenCodeUsageInfo(
+        daily=(
+            (date(2026, 12, 12), 1_200_000),
+            (date(2026, 12, 11), 0),
+            (date(2026, 12, 10), 789),
+        )
+    )
+    monkeypatch.setattr(i18n, "get_user_lang", lambda uid: language)
+    monkeypatch.setattr(more_menu, "get_cached_live_usage", lambda: info)
+    for refreshing in (True, False):
+        menu = rich.to_rich_markdown(
+            more_menu.render_menu_text(42, refreshing=refreshing)
+        )
+        tables = [block for block in menu.split("\n\n") if block.startswith("|")]
+        assert len(tables) == 2
+        assert "OpenCode" in tables[0]
+        assert tables[1].splitlines() == [
+            f"| <sub>{day}</sub> | <sub>{tokens}</sub> |",
+            "|---|---:|",
+            f"| <sub>12.12 ({today})</sub> | <sub>{amount}</sub> |",
+            "| <sub>11.12</sub> | <sub>0</sub> |",
+            "| <sub>10.12</sub> | <sub>789</sub> |",
+        ]
 
 
 @pytest.mark.parametrize("language", ["en", "ru", "zh"])

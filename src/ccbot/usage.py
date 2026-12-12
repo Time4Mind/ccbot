@@ -362,7 +362,7 @@ def format_usage_breakdown_compact(
     age_seconds: float = 0,
     refreshing: bool = False,
 ) -> str:
-    """Render one compact quota table; absent values are always ``-``."""
+    """Render account limits and, when available, a separate daily usage table."""
     from .codex_usage import CodexUsageInfo
     from .i18n import t, get_user_lang
     from .terminal_parser import UsageInfo, extract_usage_breakdown
@@ -419,7 +419,10 @@ def format_usage_breakdown_compact(
             ]
         )
         if isinstance(info, OpenCodeUsageInfo) and info.daily:
-            result += "\n\n" + t(user_id, "usage.daily.title")
+            date_header = t(user_id, "usage.daily.date")
+            tokens_header = t(user_id, "usage.daily.tokens")
+            result += f"\n\n*{t(user_id, 'usage.daily.title')}*\n\n"
+            result += f"| {date_header} | {tokens_header} |\n|---|---:|"
             for i, (day, count) in enumerate(info.daily):
                 amount = _compact_token_count(count)
                 if get_user_lang(user_id) == "ru":
@@ -429,8 +432,8 @@ def format_usage_breakdown_compact(
                         .replace("K", " тыс.")
                         .replace("B", " млрд")
                     )
-                suffix = "  " + t(user_id, "usage.daily.today") if i == 0 else ""
-                result += f"\n{day:%d.%m}  {amount}{suffix}"
+                suffix = f" ({t(user_id, 'usage.daily.today')})" if i == 0 else ""
+                result += f"\n| {day:%d.%m}{suffix} | {amount} |"
         elif info.total_tokens is not None:
             result += "\n\n" + t(
                 user_id,

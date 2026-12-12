@@ -11,6 +11,8 @@ RU: dict[str, str] = {
     "session.exit.window_missing": "Терминал сессии исчез вне штатного закрытия в боте.",
     "session.exit.agent_exited": "Процесс агента завершился, терминал вернулся в оболочку. Точная причина неизвестна.",
     "usage.daily.title": "🪙 Расход токенов",
+    "usage.daily.date": "Дата (МСК)",
+    "usage.daily.tokens": "Токены",
     "usage.daily.today": "сегодня",
     "usage.native.tokens": "Учтённые сессии {backend}: {total} токенов (вход {incoming}, выход {outgoing}).",
     "usage.native.unknown_quota": "Квоты аккаунта и сроки сброса для этого подключения не предоставлены.",

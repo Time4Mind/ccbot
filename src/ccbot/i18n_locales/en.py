@@ -11,6 +11,8 @@ EN: dict[str, str] = {
     "session.exit.window_missing": "The session terminal disappeared outside the bot.",
     "session.exit.agent_exited": "The agent process exited and the terminal returned to its shell. The exact cause is unavailable.",
     "usage.daily.title": "🪙 Token usage",
+    "usage.daily.date": "Date (MSK)",
+    "usage.daily.tokens": "Tokens",
     "usage.daily.today": "today",
     "usage.native.tokens": "Recorded {backend} sessions: {total} tokens (input {incoming}, output {outgoing}).",
     "usage.native.unknown_quota": "Account quotas and reset times are not reported for this connection.",

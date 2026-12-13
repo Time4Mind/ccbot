@@ -96,12 +96,13 @@ Moscow time (`Europe/Moscow`). Each completed assistant message counts once
 on the day it finished. Totals include input, output, cache reads and cache
 writes across all recorded local OpenCode sessions. For example:
 
-```text
-🪙 Расход токенов
-12.12   1,2 млн   сегодня
-11.12   3,8 млн
-10.12   2,4 млн
-```
+**🪙 Расход токенов**
+
+| Дата (МСК) | Токены |
+|---|---:|
+| 12.12 (сегодня) | 1,2 млн |
+| 11.12 | 3,8 млн |
+| 10.12 | 2,4 млн |
 
 Each background refresh snapshots the local session IDs and working directories
 before reading the native store. New sessions enter the next refresh. Failed

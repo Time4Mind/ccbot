@@ -11,6 +11,8 @@ ZH: dict[str, str] = {
     "session.exit.window_missing": "会话终端在机器人外部消失。",
     "session.exit.agent_exited": "代理进程已退出，终端返回了 shell。具体原因未知。",
     "usage.daily.title": "🪙 Token 用量",
+    "usage.daily.date": "日期（莫斯科时间）",
+    "usage.daily.tokens": "Token 数",
     "usage.daily.today": "今天",
     "usage.native.tokens": "已记录的 {backend} 会话：{total} tokens（输入 {incoming}，输出 {outgoing}）。",
     "usage.native.unknown_quota": "此连接未提供账户配额和重置时间。",

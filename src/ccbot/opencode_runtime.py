@@ -79,7 +79,10 @@ def composer_identity(pane: str) -> tuple[str, str] | None:
     footer = _footer(pane)
     if not footer:
         return None
-    model = re.match(COMPOSER_PREFIX + r"(.+?)\s+OpenAI(?:\s+·\s+(.+?))?\s*$", footer)
+    model = re.match(
+        COMPOSER_PREFIX + r"(.+?)\s+(?:OpenAI|Z\.AI Coding Plan)(?:\s+·\s+(.+?))?\s*$",
+        footer,
+    )
     if model:
         if model[2]:
             return model[1], model[2]

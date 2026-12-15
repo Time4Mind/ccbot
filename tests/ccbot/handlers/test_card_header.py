@@ -48,6 +48,22 @@ def test_card_context_row_shows_session_model_and_effort() -> None:
     assert "context: 42%" not in card
 
 
+def test_opencode_card_follows_switch_from_sol_to_glm() -> None:
+    sess = Session(id="switch", name="switch", backend="opencode", state="active")
+    state = CardState(context_pct=13)
+    pane = "  ┃  Build auto · {}\n  ╹▀▀▀▀\n  /workdir  130.1K (13%)  ctrl+p commands"
+
+    card_terminal.sync_pane_identity(
+        state, sess.backend, pane.format("GPT-6.2 Sol OpenAI · high")
+    )
+    assert _render_card(sess, state).endswith("─── 6.2 Sol high: 13% ───")
+
+    card_terminal.sync_pane_identity(
+        state, sess.backend, pane.format("GLM-5.3 Z.AI Coding Plan · high")
+    )
+    assert _render_card(sess, state).endswith("─── GLM-5.3 high: 13% ───")
+
+
 @pytest.mark.parametrize("session_state", ["active", "idle"])
 def test_card_shows_model_without_context_percentage(session_state: str) -> None:
     sess = Session(id="usage", name="usage", backend="codex", state=session_state)

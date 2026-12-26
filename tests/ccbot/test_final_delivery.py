@@ -19,6 +19,23 @@ def offline():
     return error
 
 
+@pytest.mark.asyncio
+async def test_missing_session_parks_worker_without_losing_answer(
+    isolated_final_deliveries, monkeypatch
+):
+    from ccbot.handlers import card_final_delivery as cards
+
+    queue = isolated_final_deliveries
+    item = queue.enqueue(42, "gone", {"text": "retained"})
+    monkeypatch.setattr(cards.session_manager, "get_session", lambda _: None)
+    cards.start_final_deliveries(AsyncMock())
+    await asyncio.sleep(0)
+    assert not any(not task.done() for task in queue.tasks.values())
+    assert delivery.FinalDeliveryQueue(queue.path).pending(
+        42, include_history=True
+    ) == [item]
+
+
 @pytest.fixture
 def clock(monkeypatch):
     now = [1000.0]

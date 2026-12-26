@@ -188,7 +188,14 @@ def main() -> None:
     # gate once polling is stopped; restart.sh observes that release before
     # launching a replacement.
     try:
-        application.run_polling(allowed_updates=["message", "callback_query"])
+        # PTB backs off on connection failures and aborts invalid tokens.
+        # Keep retries bounded so a persistent outage still reaches supervision.
+        application.run_polling(
+            allowed_updates=["message", "callback_query"], bootstrap_retries=5
+        )
+    except Exception as exc:
+        logger.error("telegram_polling_stopped error_type=%s", type(exc).__name__)
+        raise
     finally:
         # Normally released by ``post_shutdown`` as soon as polling and the
         # session monitor are down. Keep this idempotent fallback for startup

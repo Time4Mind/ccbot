@@ -46,6 +46,7 @@ RU: dict[str, str] = {
     "btn.cancel": "× Отмена",
     "btn.login": "🔐 Войти",
     # Claude re-authentication (/login)
+    "auth.codex.expired": "🔐 Для продолжения работы войдите в Codex заново.",
     "auth.expired": (
         "🔐 *Авторизация Claude слетела*\n\n"
         "Все сессии на этом хосте будут падать, пока логин не обновлён. Сам "
@@ -216,6 +217,7 @@ RU: dict[str, str] = {
     "picker.btn.back_to_dirs": "← К папкам",
     "toast.no_session": "Нет активной сессии",
     "toast.stale_card": "Кнопка устарела. Нажмите «Стоп» на текущей карточке.",
+    "toast.stale_page": "Кнопка устарела. Листайте на текущей карточке.",
     "toast.window_gone": "Окно исчезло",
     "toast.esc_sent": "⎋ Esc отправлен",
     "toast.cleared": "🧹 Контекст очищен",

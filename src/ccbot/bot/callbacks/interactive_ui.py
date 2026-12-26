@@ -28,7 +28,7 @@ from ...handlers.callback_data import (
     CB_ASK_UP,
 )
 from ...handlers.interactive_ui import clear_interactive_msg, handle_interactive_ui
-from ...handlers.kb_mode import parse_picker_menu
+from ...handlers.kb_mode import discard_picker, parse_picker_menu, resolve_picker
 from ...handlers.notifications import enter_kb_mode, exit_kb_mode, has_pending_kb
 from ...session import session_manager
 from ...session_models import Session
@@ -80,16 +80,40 @@ async def _send_window_key(window_id: str, key: str) -> bool:
     return await tmux_manager.send_keys(w.window_id, key, enter=False, literal=False)
 
 
-async def confirm_interactive_selection(bot: Any, user_id: int, window_id: str) -> bool:
+async def confirm_interactive_selection(
+    bot: Any,
+    user_id: int,
+    window_id: str,
+    *,
+    expected: tuple[str, InteractiveUIContent] | None = None,
+) -> bool:
     """Press Enter in a session's native picker and refresh its Telegram controls."""
     sess = session_manager.find_session_by_window(window_id)
     previous = None
-    if sess is not None and sess.backend == "codex":
+    if expected is not None:
+        sid, shown = expected
+        current = extract_interactive_content(await capture_window(window_id) or "")
+        active = session_manager.get_active_session(user_id)
+        if (
+            current != shown
+            or active is None
+            or active.id != sid
+            or active.window_id != window_id
+            or session_manager.find_session_by_window(window_id) is not sess
+            or sess is None
+            or sess.id != sid
+        ):
+            return False
+        if sess.backend == "codex":
+            previous = shown
+    elif sess is not None and sess.backend == "codex":
         content = extract_interactive_content(await capture_window(window_id) or "")
         if content and parse_picker_menu(content.content, content.name):
             previous = content
     if not await _send_window_key(window_id, "Enter"):
         return False
+    if previous is not None:
+        discard_picker(user_id, window_id)
     await _refresh_after_selection(bot, user_id, window_id, previous)
     return True
 
@@ -189,6 +213,20 @@ async def handle(
             await query.answer()
             return True
         target = int(target_raw)
+        binding = None
+        if window_id.startswith("~"):
+            binding = resolve_picker(user.id, window_id[1:])
+            if binding is None or binding.busy:
+                await query.answer(
+                    "Выбор уже изменился. Используйте актуальные кнопки."
+                )
+                return True
+            window_id = binding.window_id
+        else:
+            session = session_manager.find_session_by_window(window_id)
+            if session and session.backend == "codex":
+                await query.answer("Кнопка устарела. Откройте /model заново.")
+                return True
         await query.answer()
         pane = await capture_window(window_id)
         if pane is not None:
@@ -203,15 +241,41 @@ async def handle(
                 key = "Down" if delta > 0 else "Up"
                 sess = session_manager.find_session_by_window(window_id)
                 codex = sess is not None and sess.backend == "codex"
-                if codex and getattr(sess, "node_id", None) == "local":
-                    sent = await send_control_keys(
-                        window_id, *([key] * abs(delta)), "Enter"
-                    )
-                else:
-                    for _ in range(abs(delta)):
-                        await _send_window_key(window_id, key)
-                    sent = await _send_window_key(window_id, "Enter")
+                if binding is not None:
+                    active = session_manager.get_active_session(user.id)
+                    if (
+                        not codex
+                        or sess is None
+                        or sess.id != binding.session_id
+                        or active is None
+                        or active.id != binding.session_id
+                        or content is None
+                        or picker.screen(content.content) != binding.screen
+                        or resolve_picker(user.id, binding.token) is not binding
+                        or binding.busy
+                    ):
+                        return True
+                    # Claim before the first key can yield. A failed send must
+                    # leave the visible keyboard usable for a deliberate retry.
+                    binding.busy = True
+                elif codex:
+                    return True
+                try:
+                    if codex and getattr(sess, "node_id", None) == "local":
+                        sent = await send_control_keys(
+                            window_id, *([key] * abs(delta)), "Enter"
+                        )
+                    else:
+                        for _ in range(abs(delta)):
+                            if not await _send_window_key(window_id, key):
+                                return True
+                        sent = await _send_window_key(window_id, "Enter")
+                finally:
+                    if binding is not None:
+                        binding.busy = False
                 if sent:
+                    if binding and resolve_picker(user.id, binding.token) is binding:
+                        discard_picker(user.id, window_id)
                     previous = content if codex else None
                     await _refresh_after_selection(
                         context.bot, user.id, window_id, previous

@@ -107,7 +107,11 @@ async def test_page_clicks_write_only_at_existing_checkpoint(monkeypatch, tmp_pa
         original_mtime = path.stat().st_mtime_ns
         for _ in range(10):
             assert await footer.handle(
-                SimpleNamespace(data=CB_PG_NEXT, answer=AsyncMock()),
+                SimpleNamespace(
+                    data=f"{CB_PG_NEXT}:{sess.id}",
+                    message=SimpleNamespace(message_id=7),
+                    answer=AsyncMock(),
+                ),
                 SimpleNamespace(bot=object()),
                 SimpleNamespace(id=42),
             )

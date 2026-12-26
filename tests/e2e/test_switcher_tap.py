@@ -467,5 +467,5 @@ async def test_switch_preserves_accepted_card_after_local_write_error(
         fault.setattr(session_manager, "set_last_switcher_msg", full_disk)
         first = await tap(f"sw:{target.id}")
     assert "latest answer" in first
-    assert "second request" in await tap("pg:prev")
-    assert first == await tap("pg:next")
+    assert "second request" in await tap(f"pg:prev:{target.id}")
+    assert first == await tap(f"pg:next:{target.id}")

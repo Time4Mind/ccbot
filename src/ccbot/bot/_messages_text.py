@@ -398,6 +398,7 @@ async def text_handler(
     context: ContextTypes.DEFAULT_TYPE,
     *,
     pinned_wid: str | None = None,
+    confirm_dot: bool = True,
 ) -> bool:
     user = update.effective_user
     if not user or not is_user_allowed(user.id):
@@ -566,7 +567,7 @@ async def text_handler(
     if wid is None:
         return False
 
-    if is_dot:
+    if is_dot and confirm_dot:
         from ._messages_dot import route_dot
 
         dot_result = await route_dot(
@@ -583,7 +584,6 @@ async def text_handler(
 
     await fire_typing(context.bot, user.id, "text_handler", window_id=wid)
 
-    # New message pushes pane content down — kill any in-flight bash capture.
     cancel_bash_capture(user.id, wid)
 
     # A pending interactive prompt would consume our keystrokes as navigation.

@@ -184,6 +184,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     record_user_activity(user.id)
     # Stop validates its own carrier before acting. An obsolete button must
     # not acknowledge the current session's completion or manual check.
+    if family == "pg" and not footer.current_page_button(query, user.id):
+        await footer.handle(query, context, user)
+        return
     if (
         query.data == CB_FT_STOP or query.data.startswith(CB_FT_STOP + ":")
     ) and not footer.current_stop(query, user.id):

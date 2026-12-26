@@ -124,6 +124,23 @@ def _screenshot_done(user_id: int, task: asyncio.Task[None]) -> None:
         logger.error("Screenshot toggle task failed user_id=%s", user_id)
 
 
+def current_page_button(query: CallbackQuery, user_id: int) -> bool:
+    """The same Telegram message can be repainted for a different session."""
+    from ...handlers.card_registry import lookup_session_for_message
+
+    action, _, owner = (query.data or "").rpartition(":")
+    active = session_manager.get_active_session(user_id)
+    if action not in (CB_PG_PREV, CB_PG_NEXT, CB_PG_JUMP) or not active:
+        return False
+    mid = getattr(query.message, "message_id", None)
+    return (
+        owner == active.id
+        and mid is not None
+        and get_card_state(user_id, active).msg_id == mid
+        and lookup_session_for_message(user_id, mid) in (None, owner)
+    )
+
+
 def current_stop(query: CallbackQuery, user_id: int) -> bool:
     sess = session_manager.get_active_session(user_id)
     if sess is None or query.data != f"{CB_FT_STOP}:{sess.id}":
@@ -301,11 +318,24 @@ async def handle(
         task.add_done_callback(lambda done, uid=user.id: _screenshot_done(uid, done))
         return True
 
-    if data in (CB_PG_PREV, CB_PG_NEXT, CB_PG_JUMP):
+    if data.startswith("pg:"):
         sess = session_manager.get_active_session(user.id)
         if sess is None:
             await query.answer(t(user.id, "toast.no_session"), show_alert=False)
             return True
+        if not current_page_button(query, user.id):
+            await query.answer(t(user.id, "toast.stale_page"))
+            if data in (CB_PG_PREV, CB_PG_NEXT, CB_PG_JUMP) and owns_live_card(
+                user.id,
+                sess.id,
+                get_card_state(user.id, sess),
+                getattr(query.message, "message_id", None),
+            ):
+                await refresh_panel(
+                    context.bot, user.id, immediate=True, refresh_keyboard=True
+                )
+            return True
+        data = data.rsplit(":", 1)[0]
         from .._new_session_flow import cancel_for_active_card
 
         flow_cancelled = cancel_for_active_card(
@@ -317,6 +347,8 @@ async def handle(
             await query.answer()
         except Exception as e:
             logger.debug("pagination callback answer failed: %s", e)
+        if not current_page_button(query, user.id):
+            return True
         state = get_card_state(user.id, sess)
         if flow_cancelled:
             # Opening Start pauses the old card. Pagination winning the race

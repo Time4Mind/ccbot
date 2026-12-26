@@ -42,6 +42,7 @@ ZH: dict[str, str] = {
     "btn.cancel": "× 取消",
     "btn.login": "🔐 登录",
     # Claude re-authentication (/login)
+    "auth.codex.expired": "🔐 请重新登录 Codex 以继续。",
     "auth.expired": (
         "🔐 *Claude 授权已失效*\n\n"
         "在重新登录之前,这台主机上的所有会话都会报错。机器人本身没事 —— "
@@ -192,6 +193,7 @@ ZH: dict[str, str] = {
     "picker.btn.back_to_dirs": "← 返回目录",
     "toast.no_session": "无活动会话",
     "toast.stale_card": "此按钮已失效。请在当前卡片上点击停止。",
+    "toast.stale_page": "此按钮已失效。请在当前卡片上翻页。",
     "toast.window_gone": "窗口已消失",
     "toast.esc_sent": "⎋ 已发送 Esc",
     "toast.cleared": "🧹 上下文已清空",

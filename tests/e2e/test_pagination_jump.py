@@ -5,12 +5,49 @@ from __future__ import annotations
 import pytest
 
 from ccbot.bot.callbacks import callback_handler
-from ccbot.handlers import notifications
+from ccbot.handlers import menu, notifications
 from ccbot.handlers.callback_data import CB_PG_JUMP, CB_PG_NEXT
 from ccbot.handlers.card_model import Event
 from ccbot.session import session_manager
 
 from harness import USER_ID, FakeCallbackQuery, FakeUpdate, FakeUser, seed_session
+
+
+@pytest.mark.parametrize("column", [0, 1, 2])
+async def test_old_arrow_cannot_change_reused_card_or_acknowledge_result(
+    fake_tmux, fake_bot, column
+):
+    user = FakeUser(USER_ID)
+    for sid, wid in (("aaaaaaaa", "@100"), ("bbbbbbbb", "@200")):
+        fake_tmux.add_window(wid, name=sid, cwd="/tmp")
+        session = seed_session(
+            session_manager,
+            sid=sid,
+            name=sid,
+            window_id=wid,
+            workdir="/tmp",
+            active_for=USER_ID,
+        )
+        state = notifications.get_card_state(USER_ID, session)
+        state.msg_id = 8000
+        notifications._register_msg(USER_ID, 8000, sid)
+        state.events = [
+            Event("final_text", str(i), i, is_page_break=True) for i in (1, 2, 3)
+        ]
+        state.current_page_idx = 1
+        state.completion_marker_pending = True
+        if wid == "@100":
+            keyboard = menu.build_footer_keyboard(USER_ID)
+            old = keyboard.inline_keyboard[0][column].callback_data
+    query = FakeCallbackQuery(
+        data=old, user=user, message_id=8000, chat_id=USER_ID, bot=fake_bot
+    )
+    await callback_handler(
+        FakeUpdate(user=user, callback_query=query),
+        type("Context", (), {"bot": fake_bot, "user_data": {}})(),
+    )
+    assert state.current_page_idx == 1 and state.completion_marker_pending
+    assert query.answers and not fake_bot.edits
 
 
 @pytest.mark.asyncio
@@ -52,7 +89,7 @@ async def test_answer_mode_navigation_paints_latest_request_page(
 
     user = FakeUser(USER_ID)
     query = FakeCallbackQuery(
-        data=callback,
+        data=f"{callback}:{sess.id}",
         user=user,
         message_id=8000,
         chat_id=USER_ID,

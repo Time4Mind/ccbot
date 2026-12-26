@@ -29,7 +29,7 @@ from ..handlers.directory_browser import (
     STATE_NAMING_DIRECTORY,
     STATE_PREPROCESSING_INSTRUCTION,
 )
-from ..inbound_queue import InboundProcessor, enqueue_inbound
+from ..inbound_queue import InboundProcessor, enqueue_inbound, has_pending_inbound
 from ..session import session_manager
 from ..transfer_queue import capture_transfer_message
 from ._common import active_window, is_user_allowed
@@ -48,6 +48,10 @@ logger = logging.getLogger(__name__)
 
 async def _run_text(update: Update, context: Any, wid: str) -> bool:
     return await text_handler(update, context, pinned_wid=wid)
+
+
+async def _run_literal_dot(update: Update, context: Any, wid: str) -> bool:
+    return await text_handler(update, context, pinned_wid=wid, confirm_dot=False)
 
 
 async def _run_command(update: Update, context: Any, wid: str) -> bool:
@@ -305,6 +309,24 @@ async def text_intake_handler(
     if user is not None and get_flow(user.id) is not None:
         return await text_handler(update, context)
     target_wid = None
+    processor = _run_text
+    if is_dot and user is not None and is_user_allowed(user.id):
+        target_wid = active_window(user.id)
+        if target_wid and has_pending_inbound(target_wid):
+            from ._messages_dot import route_dot
+
+            # A prompt already in this FIFO may be waiting for this picker.
+            # Decide now; a literal dot must not confirm a later dialog.
+            result = await route_dot(
+                update.message,
+                context.bot,
+                user.id,
+                target_wid,
+                manager=session_manager,
+            )
+            if result is not None:
+                return result
+            processor = _run_literal_dot
     if not is_dot and user is not None and update.message is not None:
         target_sid = quoted_session_id(user.id, update.message)
         target = session_manager.get_session(target_sid) if target_sid else None
@@ -329,7 +351,7 @@ async def text_intake_handler(
         update,
         context,
         kind="command" if is_dot else "text",
-        processor=_run_text,
+        processor=processor,
         target_window_id=target_wid,
     ):
         return True

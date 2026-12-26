@@ -48,6 +48,7 @@ EN: dict[str, str] = {
     "btn.cancel": "× Cancel",
     "btn.login": "🔐 Log in",
     # Claude re-authentication (/login)
+    "auth.codex.expired": "🔐 Sign in to Codex again to continue.",
     "auth.expired": (
         "🔐 *Claude authorization expired*\n\n"
         "Every session on this host will keep failing until the login is "
@@ -226,6 +227,7 @@ EN: dict[str, str] = {
     # Inline toasts
     "toast.no_session": "No active session",
     "toast.stale_card": "This button has expired. Use Stop on the current card.",
+    "toast.stale_page": "This button has expired. Use the current card to change pages.",
     "toast.window_gone": "Window gone",
     "toast.esc_sent": "⎋ Esc sent",
     "toast.cleared": "🧹 Context cleared",

@@ -28,9 +28,11 @@ async def handle(
     """Claim CB_AUTH_* callbacks. Returns True when handled."""
     data = query.data or ""
 
-    if data == CB_AUTH_LOGIN:
+    if data in (CB_AUTH_LOGIN, f"{CB_AUTH_LOGIN}:claude", f"{CB_AUTH_LOGIN}:codex"):
+        # The old unscoped button was only issued by the Claude notice.
+        backend = "codex" if data.endswith(":codex") else "claude"
         await query.answer()
-        await start_login(context.bot, user.id)
+        await start_login(context.bot, user.id, backend=backend)
         return True
 
     if data == CB_AUTH_CANCEL:

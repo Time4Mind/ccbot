@@ -100,6 +100,9 @@ async def handle_new_message(msg: NewMessage, bot: Bot) -> None:
                 elif any(sess.backend == "zcode" for _owner, sess in targets):
                     if any(owner == user_id for owner, _sess in targets):
                         await notify_zcode_auth_failure(bot, user_id)
+                elif any(sess.backend == "codex" for _owner, sess in targets):
+                    if any(owner == user_id for owner, _sess in targets):
+                        await notify_auth_expired(bot, user_id, backend="codex")
                 else:
                     await notify_auth_expired(bot, user_id)
             except Exception as exc:  # noqa: BLE001 — never break event dispatch

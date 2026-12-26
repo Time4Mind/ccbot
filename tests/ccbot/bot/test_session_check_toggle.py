@@ -183,7 +183,8 @@ async def test_next_session_control_acknowledges_manual_check_without_losing_vie
 ):
     bg_status.update_status(42, scene.target.id, "seen_finished")
     assert await scene.tap() is True
-    assert await scene.tap(action) is False
+    button = f"{action}:{scene.target.id}" if action == CB_PG_NEXT else action
+    assert await scene.tap(button) is False
     assert bg_status.get_status(42, scene.target.id) == "seen_finished"
     assert scene.visible[-1] == ("menu" if action == CB_FT_MORE else "card")
     assert scene.card.current_page_idx == (0 if action == CB_FT_MORE else 1)

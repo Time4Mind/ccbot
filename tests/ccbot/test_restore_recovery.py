@@ -23,6 +23,37 @@ def update(mid, voice=False):
     return Update.de_json({"update_id": mid, "message": msg}, None)
 
 
+async def test_queued_literal_dot_remains_text_after_restart(tmp_path, monkeypatch):
+    from telegram.ext import Application
+    from ccbot import input_composer_queue
+    from ccbot.bot import inbound
+    from ccbot.session import session_manager
+    from ccbot.inbound_queue import shutdown_inbound_queues
+
+    store = recovery_module.InputRecovery(tmp_path / "requests.json")
+    sess = Session(id="old", name="old", window_id="@old")
+    store.admit(update(1, True), "voice", sess)
+    raw = update(2).to_dict()
+    raw["message"]["text"] = "."
+    dot = store.admit(Update.de_json(raw, None), "command", sess)
+    restarted = recovery_module.InputRecovery(store.path)
+    restarted.load()
+    monkeypatch.setattr(recovery_module, "input_recovery", restarted)
+    monkeypatch.setattr(session_manager, "get_session", lambda _: sess)
+    text = AsyncMock(return_value=True)
+    command = AsyncMock(return_value=True)
+    monkeypatch.setattr(inbound, "text_handler", text)
+    monkeypatch.setattr(inbound, "forward_command_handler", command)
+    app = Application.builder().token("1:testing").build()
+    try:
+        await input_composer_queue.enqueue_saved(restarted.records[dot.id], app)
+        command.assert_not_awaited()
+        assert text.await_args.args[0].message.text == "."
+        assert text.await_args.kwargs == {"pinned_wid": "@old", "confirm_dot": False}
+    finally:
+        await shutdown_inbound_queues()
+
+
 async def test_failed_restore_keeps_unsubmitted_fifo_after_notice_and_restart(
     tmp_path, monkeypatch
 ):

@@ -44,6 +44,58 @@ logger = logging.getLogger(__name__)
 _restore_tasks: dict[tuple[int, str], asyncio.Task[None]] = {}
 
 
+def restoring(session_id: str) -> bool:
+    return any(
+        sid == session_id and not task.done()
+        for (_, sid), task in _restore_tasks.items()
+    )
+
+
+def delete_action(sess: Session) -> str:
+    """A restored and re-archived session has the same ID but a new entry."""
+    return f"{CB_CONF_DEL_YES}{sess.id}:{sess.state[0]}:{sess.archive_entry_at!r}"
+
+
+def start_restore(
+    query: CallbackQuery,
+    context: ContextTypes.DEFAULT_TYPE,
+    user: Any,
+    sess: Session,
+    *,
+    quoted_update: Any = None,
+) -> None:
+    """Claim the session and its startup queue before yielding to Telegram."""
+    from ...startup_queue import QueuedInbound
+
+    owned_flow = None
+    if quoted_update is not None:
+        # A reply belongs to exactly one session. Never install this flow as
+        # the user's /new capture queue or let another /new replace it.
+        from ...input_startup import admit_entry
+
+        owned_flow = StartupFlow(user.id, session_id=sess.id, context=context)
+        entry = QueuedInbound(quoted_update, context, 1)
+        admit_entry(entry, sess)
+        owned_flow.entries.append(entry)
+    elif current_startup_flow(user.id) is None:
+        owned_flow = begin_startup_queue(user.id)
+        owned_flow.restore_pending = True
+        bind_startup_session(user.id, sess.id)
+    key = (user.id, sess.id)
+    task = asyncio.create_task(
+        _restore_and_update(
+            query,
+            context,
+            user,
+            sess,
+            owned_flow=owned_flow,
+            quoted=quoted_update is not None,
+        )
+    )
+    _restore_tasks[key] = task
+    task.add_done_callback(lambda done: _restore_done(key, done))
+
+
 async def _restore_and_update(
     query: CallbackQuery,
     context: ContextTypes.DEFAULT_TYPE,
@@ -51,12 +103,13 @@ async def _restore_and_update(
     sess: Session,
     *,
     owned_flow: StartupFlow | None = None,
+    quoted: bool = False,
 ) -> None:
     """Restore outside Telegram's callback deadline, then converge the surface."""
     # A message received without an active session opens the directory picker.
     # Restoring an archive is another way to finish that same selection flow.
     # Only adopt its unbound queue; a separate creation already owns bound ones.
-    startup_flow = current_startup_flow(user.id)
+    startup_flow = owned_flow or current_startup_flow(user.id)
     if (
         startup_flow is not None
         and startup_flow is not owned_flow
@@ -64,7 +117,10 @@ async def _restore_and_update(
     ):
         startup_flow = None
     try:
-        ok, msg = await restore_session(context.bot, user.id, sess)
+        if quoted:
+            ok, msg = await restore_session(context.bot, user.id, sess, activate=False)
+        else:
+            ok, msg = await restore_session(context.bot, user.id, sess)
     except Exception as exc:
         logger.exception(
             "Archive restore task failed user_id=%s session_id=%s category=%s",
@@ -74,6 +130,16 @@ async def _restore_and_update(
         )
         ok = False
         msg = str(exc).strip() or type(exc).__name__
+
+    if ok and quoted and owned_flow is not None:
+        drain = bind_startup_queue(user.id, sess.window_id, flow=owned_flow)
+        if drain is not None:
+            await drain
+        await safe_edit(
+            query,
+            f"Восстановление «{sess.name or sess.id}». Статус запроса: /requests",
+        )
+        return
 
     if ok:
         if query.message is not None:
@@ -203,25 +269,14 @@ async def handle(
         if sess is None:
             await query.answer(t(user.id, "toast.session_not_found"), show_alert=True)
             return True
-        key = (user.id, sess.id)
-        running = _restore_tasks.get(key)
-        if running is not None and not running.done():
+        if restoring(sess.id):
             await query.answer(t(user.id, "toast.restoring"))
             return True
 
         # Capture prompts before acknowledging Restore: window creation runs
         # in the background while another session may still be selected.
-        owned_flow = None
-        if current_startup_flow(user.id) is None:
-            owned_flow = begin_startup_queue(user.id)
-            owned_flow.restore_pending = True
-            bind_startup_session(user.id, sess.id)
+        start_restore(query, context, user, sess)
         await query.answer(t(user.id, "toast.restoring"))
-        task = asyncio.create_task(
-            _restore_and_update(query, context, user, sess, owned_flow=owned_flow)
-        )
-        _restore_tasks[key] = task
-        task.add_done_callback(lambda done, task_key=key: _restore_done(task_key, done))
         return True
 
     if data.startswith(CB_ARC_INSPECT):
@@ -268,7 +323,11 @@ async def handle(
     if data.startswith(CB_ARC_DELETE):
         sid = data[len(CB_ARC_DELETE) :]
         sess = session_manager.get_session(sid)
-        if sess is None:
+        if (
+            sess is None
+            or sess.state not in ("archived", "lost", "completed")
+            or restoring(sid)
+        ):
             await query.answer(t(user.id, "toast.already_gone"), show_alert=False)
             return True
         kb = InlineKeyboardMarkup(
@@ -276,7 +335,7 @@ async def handle(
                 [
                     InlineKeyboardButton(
                         t(user.id, "btn.yes_delete"),
-                        callback_data=f"{CB_CONF_DEL_YES}{sess.id}"[:64],
+                        callback_data=delete_action(sess),
                     ),
                     InlineKeyboardButton(
                         t(user.id, "btn.no"), callback_data=CB_CONF_DEL_NO

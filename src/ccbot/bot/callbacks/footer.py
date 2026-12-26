@@ -254,6 +254,9 @@ async def handle(
         return True
 
     if data == CB_FT_MORE:
+        from ...handlers.directory_browser import leave_instruction_editor
+
+        leave_instruction_editor(getattr(context, "user_data", None))
         # Pause the active session's live card so events buffered while
         # the user navigates the Menu / sub-screens don't repaint over
         # whatever screen they're looking at. The pause is auto-released

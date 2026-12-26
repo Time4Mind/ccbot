@@ -23,6 +23,7 @@ from ..handlers.directory_browser import (
     STATE_KEY,
     STATE_NAMING_DIRECTORY,
     STATE_PREPROCESSING_INSTRUCTION,
+    remember_picker,
     STATE_SELECTING_SESSION,
     STATE_SELECTING_WINDOW,
     build_directory_browser,
@@ -116,7 +117,8 @@ async def _resolve_active_window(
         msg_text, keyboard, _subdirs = await initialize_directory_browser(
             context, user_id
         )
-        await safe_reply(update.message, msg_text, reply_markup=keyboard)
+        sent = await safe_reply(update.message, msg_text, reply_markup=keyboard)
+        remember_picker(context.user_data, sent)
         return None
 
     sess = session_manager.find_session_by_window(wid)
@@ -492,11 +494,12 @@ async def text_handler(
                 if result.get("existed", False)
                 else "dir.create.created"
             )
-            await safe_reply(
+            sent = await safe_reply(
                 update.message,
                 f"{t(user.id, notice_key)}\n\n{msg_text}",
                 reply_markup=keyboard,
             )
+            remember_picker(context.user_data, sent)
             return True
         target = (Path(current_path) / name).resolve()
         if target.parent != Path(current_path).resolve():
@@ -522,11 +525,12 @@ async def text_handler(
             context.user_data[BROWSE_PAGE_KEY] = 0
             context.user_data[BROWSE_DIRS_KEY] = subdirs
         notice_key = "dir.create.exists" if existed else "dir.create.created"
-        await safe_reply(
+        sent = await safe_reply(
             update.message,
             f"{t(user.id, notice_key)}\n\n{msg_text}",
             reply_markup=keyboard,
         )
+        remember_picker(context.user_data, sent)
         return True
 
     queued_wid = pinned_wid or active_window(user.id)

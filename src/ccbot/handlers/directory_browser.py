@@ -367,6 +367,17 @@ def take_pending_text(
     return text
 
 
+def leave_instruction_editor(user_data: dict[str, Any] | None) -> None:
+    if user_data and user_data.get(STATE_KEY) == STATE_PREPROCESSING_INSTRUCTION:
+        user_data.pop(STATE_KEY)
+
+
+def remember_picker(user_data: dict[str, Any] | None, message: Any) -> None:
+    mid = getattr(message, "message_id", None)
+    if user_data is not None and isinstance(mid, int):
+        user_data["_directory_message_id"] = mid
+
+
 def clear_browse_state(user_data: dict[str, Any] | None) -> None:
     """Clear directory browsing state keys from user_data."""
     if user_data is not None:
@@ -375,6 +386,8 @@ def clear_browse_state(user_data: dict[str, Any] | None) -> None:
         user_data.pop(BROWSE_NODE_KEY, None)
         user_data.pop(BROWSE_PAGE_KEY, None)
         user_data.pop(BROWSE_DIRS_KEY, None)
+        user_data.pop("_directory_selection_target", None)
+        user_data.pop("_directory_message_id", None)
 
 
 def clear_window_picker_state(user_data: dict[str, Any] | None) -> None:

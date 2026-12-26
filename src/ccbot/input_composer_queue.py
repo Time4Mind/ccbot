@@ -56,6 +56,8 @@ def enqueue_saved(request: InputRequest, application: Any) -> asyncio.Future[boo
 
 
 def restore_inputs(recovery: InputRecovery, application: Any) -> None:
+    from .input_media import retry_deferred_media
+
     background = {
         "unknown",
         "failed",
@@ -64,6 +66,22 @@ def restore_inputs(recovery: InputRecovery, application: Any) -> None:
         "waiting_composer",
     }
     for request in sorted(recovery.records.values(), key=lambda r: r.sequence):
+        if request.state == "waiting_session" and request.startup_deferred:
+            # The old process's startup task no longer exists. Rebind only
+            # definitely unsent inputs to their own restored, ready session.
+            if request.dispatch_started_at:
+                request.state = "unknown"
+                request.notice = "Передача не подтверждена. Проверьте /requests."
+                recovery.changed(request)
+                continue
+            request.state = "failed"
+            if not retry_deferred_media(recovery, request, application):
+                recovery.fail(
+                    request,
+                    "Запрос сохранён. Исходная сессия ещё не готова. "
+                    f"После восстановления проверьте /requests или /requests_retry_{request.message_id}.",
+                )
+            continue
         if request.state not in background:
             enqueue_saved(request, application)
 

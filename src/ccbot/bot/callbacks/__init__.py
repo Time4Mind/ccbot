@@ -146,6 +146,12 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         active.id if active else None,
     )
 
+    if query.data.startswith("quote:"):
+        from .. import quoted_reply
+
+        await quoted_reply.handle(query, context, user)
+        return
+
     if family == "retry":
         from ...input_manual_retry import manual_retry
         from ...input_recovery import input_recovery

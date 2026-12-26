@@ -33,11 +33,11 @@ from ...handlers.directory_browser import (
     STATE_BROWSING_DIRECTORY,
     STATE_KEY,
     STATE_NAMING_DIRECTORY,
-    build_directory_browser,
     build_session_picker,
     clear_browse_state,
     clear_session_picker_state,
     clear_window_picker_state,
+    remember_picker,
 )
 from ...handlers.message_sender import safe_edit
 from ...handlers.notifications import resume_card_view
@@ -64,6 +64,8 @@ async def open_new_session_flow(
     origin: str,
 ) -> None:
     """Choose a backend when needed, then open the directory browser."""
+    clear_browse_state(context.user_data)
+    remember_picker(context.user_data, getattr(query, "message", None))
     startup_flow = current_startup_flow(user_id)
     node_id = session_manager.get_selected_node_id(user_id)
     enabled = session_manager.get_effective_backends(user_id, node_id)
@@ -90,6 +92,7 @@ async def open_directory_browser(
     *,
     node_id: str | None = None,
     startup_flow: Any | None = None,
+    for_default: bool = False,
 ) -> None:
     if startup_flow is None:
         startup_flow = current_startup_flow(user_id)
@@ -101,6 +104,9 @@ async def open_directory_browser(
         cancel_startup_queue(user_id)
         await safe_edit(query, f"❌ {exc}")
         return
+    remember_picker(context.user_data, getattr(query, "message", None))
+    if for_default and context.user_data is not None:
+        context.user_data["_directory_selection_target"] = "default_session"
     await edit_startup_surface(
         query, context, user_id, startup_flow, msg_text, keyboard
     )
@@ -321,13 +327,7 @@ async def handle(
         return True
 
     if data == CB_DIR_CONFIRM:
-        # Stale-click guard: if the user's directory-browser state was
-        # wiped (bot restart between open and confirm, or they tapped
-        # Select on a long-scrolled-up old message), ``BROWSE_PATH_KEY``
-        # is missing and the old code silently fell back to
-        # ``Path.home()`` — creating a session in the wrong directory.
-        # Surface the click as expired and re-open a fresh browser at
-        # home instead of silently picking ``/root``.
+        # A stale tap cannot recreate a cancelled picker or authorize a path.
         selected_path = (
             context.user_data.get(BROWSE_PATH_KEY) if context.user_data else None
         )
@@ -335,17 +335,6 @@ async def handle(
             await query.answer(
                 "Directory selection expired — pick again", show_alert=True
             )
-            start_path = str(Path.home())
-            msg_text, keyboard, subdirs = await build_directory_browser(
-                start_path, user_id=user.id
-            )
-            if context.user_data is not None:
-                context.user_data[STATE_KEY] = STATE_BROWSING_DIRECTORY
-                context.user_data[BROWSE_PATH_KEY] = start_path
-                context.user_data[BROWSE_NODE_KEY] = "local"
-                context.user_data[BROWSE_PAGE_KEY] = 0
-                context.user_data[BROWSE_DIRS_KEY] = subdirs
-            await safe_edit(query, msg_text, reply_markup=keyboard)
             return True
 
         if (
@@ -353,7 +342,6 @@ async def handle(
             and context.user_data.get("_directory_selection_target")
             == "default_session"
         ):
-            context.user_data.pop("_directory_selection_target", None)
             clear_browse_state(context.user_data)
             session_manager.update_user_setting(
                 user.id, "default_session_directory", selected_path
@@ -428,7 +416,6 @@ async def handle(
             and context.user_data.get("_directory_selection_target")
             == "default_session"
         ):
-            context.user_data.pop("_directory_selection_target", None)
             clear_browse_state(context.user_data)
             from ...handlers.menu import (
                 build_footer_keyboard,

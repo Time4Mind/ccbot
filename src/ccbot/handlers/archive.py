@@ -446,7 +446,9 @@ async def build_archive_page(
     return text, InlineKeyboardMarkup(rows)
 
 
-async def restore_session(bot: Bot, user_id: int, sess: Session) -> tuple[bool, str]:
+async def restore_session(
+    bot: Bot, user_id: int, sess: Session, *, activate: bool = True
+) -> tuple[bool, str]:
     """Restore an archived session: create tmux window with `claude --resume`,
     re-attach the Session record, mark active.
 
@@ -545,7 +547,8 @@ async def restore_session(bot: Bot, user_id: int, sess: Session) -> tuple[bool, 
             sess.backend = target_backend
             sess.claude_session_id = str(result.get("provider_session_id", ""))
             sess.provider_transcript_path = str(result.get("transcript_path", ""))
-        session_manager.select_session(user_id, sess.id)
+        if activate:
+            session_manager.select_session(user_id, sess.id)
         session_manager.save_state()
         logger.info(
             "remote_restore_succeeded node=%s session=%s",
@@ -651,6 +654,7 @@ async def restore_session(bot: Bot, user_id: int, sess: Session) -> tuple[bool, 
                 window_id=created_wid,
                 window_name=created_wname,
                 transcript_path=transcript_path,
+                activate=activate,
             )
         except (OSError, RuntimeError) as e:
             restore_published.set()
@@ -692,7 +696,8 @@ async def restore_session(bot: Bot, user_id: int, sess: Session) -> tuple[bool, 
 
     if not codex_restore_published:
         session_manager.set_session_window(sess.id, created_wid)
-        session_manager.set_active_session(user_id, sess.id)
+        if activate:
+            session_manager.set_active_session(user_id, sess.id)
 
     if resume_session_id and not codex_restore_published:
 

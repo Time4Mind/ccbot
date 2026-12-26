@@ -16,6 +16,7 @@ from ..handlers.callback_data import (
     CB_DIR_CREATE,
     CB_DIR_SELECT,
     CB_DIR_PAGE,
+    CB_NEW_BACKEND,
 )
 from ..handlers.directory_browser import (
     BROWSE_NODE_KEY,
@@ -25,6 +26,7 @@ from ..handlers.directory_browser import (
     clear_browse_state,
     clear_session_picker_state,
     clear_window_picker_state,
+    leave_instruction_editor,
 )
 from ..handlers.message_sender import safe_edit
 from ..startup_queue import (
@@ -41,6 +43,12 @@ async def reject_unavailable_directory_callback(
 ) -> bool:
     """Recheck access before a stale browser button can issue remote work."""
     data = query.data or ""
+    if data.startswith(("db:", CB_NEW_BACKEND)):
+        owner = (context.user_data or {}).get("_directory_message_id")
+        source = getattr(getattr(query, "message", None), "message_id", None)
+        if owner is not None and source != owner:
+            await query.answer("Этот выбор устарел. Используйте последнее сообщение.")
+            return True
     node_id = (context.user_data or {}).get(BROWSE_NODE_KEY, "local")
     if node_id != "local" and (
         data in (CB_DIR_UP, CB_DIR_CONFIRM, CB_DIR_CREATE)
@@ -154,6 +162,7 @@ def cancel_for_active_card(user_id: int, user_data: dict[str, Any] | None) -> bo
     session is not intercepted. Already captured prompts retain the established
     failed-startup notification path.
     """
+    leave_instruction_editor(user_data)
     flow = current_startup_flow(user_id)
     if flow is None:
         return False

@@ -19,6 +19,48 @@ def offline():
     return error
 
 
+def test_repeated_receipt_does_not_reclaim_repainted_card(isolated_final_deliveries):
+    from ccbot.keyboard_cleanup import cleanup_queue
+
+    q = isolated_final_deliveries
+    item = q.enqueue(42, "previous", {"text": "answer"})
+    q.bind_ack(item.id, 91)
+    cleanup_queue.rebind_final(42, 91, "current")
+    q.bind_ack(item.id, 91)
+    q.resolve(item)
+    assert cleanup_queue.final_sessions[42, 91] is None
+    assert not q.pending(42)
+
+
+def test_new_visible_card_can_confirm_after_first_receipt(isolated_final_deliveries):
+    from ccbot.keyboard_cleanup import cleanup_queue
+
+    q = isolated_final_deliveries
+    item = q.enqueue(42, "source", {"text": "answer"})
+    q.bind_ack(item.id, 91)
+    q.confirm_visible(item, 92)
+    assert cleanup_queue.final_sessions.get((42, 92)) == "source"
+    assert not q.pending(42)
+
+
+@pytest.mark.asyncio
+async def test_failed_enqueue_can_be_replayed_in_same_process(
+    isolated_final_deliveries, monkeypatch
+):
+    q = isolated_final_deliveries
+
+    def full(*args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(q, "_write_records", full)
+        with pytest.raises(OSError):
+            q.enqueue(42, "s", {"text": "answer"}, preparing=True, event_key="event")
+    assert not q.contains_event("event")
+    q.enqueue(42, "s", {"text": "answer"}, event_key="event")
+    assert len(delivery.FinalDeliveryQueue(q.path).pending(42)) == 1
+
+
 @pytest.mark.asyncio
 async def test_missing_session_parks_worker_without_losing_answer(
     isolated_final_deliveries, monkeypatch

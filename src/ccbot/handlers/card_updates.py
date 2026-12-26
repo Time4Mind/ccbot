@@ -634,23 +634,13 @@ async def finalize_task(
                     logger.debug("finalize_task prewarm failed: %s", exc)
 
             if final_events and item is not None:
-                prepared = final_payload(
-                    state, final_events[0], old_card_msg_id, user_id
+                await final_delivery_queue.prepared(
+                    item,
+                    final_payload(state, final_events[0], old_card_msg_id, user_id),
+                    None
+                    if buffered
+                    else lambda entry: deliver_final(bot, entry, sess=sess, live=state),
                 )
-                if event_key:
-                    prepared["event_key"] = event_key
-                if item.history_only:
-                    prepared["delivery_mode"] = "history"
-                item.payload = prepared
-                if not buffered:
-                    await final_delivery_queue.attempt(
-                        item,
-                        lambda entry: deliver_final(bot, entry, sess=sess, live=state),
-                    )
-                if item.status == "preparing":
-                    item.status = "pending"
-                    final_delivery_queue.save()
-                final_delivery_queue.kick()
             elif not buffered and state.msg_id is not None:
                 text = _legacy("_render_card")(sess, state, user_id=user_id)
                 await _legacy("_edit_card")(bot, user_id, state, text=text)
@@ -658,10 +648,8 @@ async def finalize_task(
         if attachments:
             await _legacy("_send_attachments")(bot, user_id, attachments)
     finally:
-        if item is not None and item.status == "preparing":
-            item.status = "pending"
-            final_delivery_queue.save()
-            final_delivery_queue.kick()
+        if item is not None:
+            final_delivery_queue.release_preparation(item)
 
 
 async def _send_attachments(

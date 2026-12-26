@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from telegram.error import TimedOut
 
 from ccbot.bot.commands.delivery import delivery_callback, delivery_command
 
@@ -20,6 +21,69 @@ def update_for(user_id=12345, data=""):
 
 
 @pytest.mark.asyncio
+async def test_old_decision_cannot_settle_second_timeout_after_restart(
+    isolated_final_deliveries, monkeypatch
+):
+    from ccbot import final_delivery
+    from ccbot.bot.commands import delivery
+
+    q = isolated_final_deliveries
+    first = q.enqueue(12345, "session", {"text": "first"})
+    q.enqueue(12345, "session", {"text": "next"})
+    await q.attempt(first, AsyncMock(side_effect=TimedOut()))
+    reply = AsyncMock()
+    monkeypatch.setattr(delivery, "safe_reply", reply)
+    await delivery_command(update_for(), SimpleNamespace())
+    ack, retry = reply.call_args.kwargs["reply_markup"].inline_keyboard[0]
+    await delivery_callback(update_for(data=retry.callback_data), SimpleNamespace())
+    assert first.status == "pending"
+    await q.attempt(first, AsyncMock(side_effect=TimedOut()))
+    restarted = final_delivery.FinalDeliveryQueue(q.path)
+    monkeypatch.setattr(final_delivery, "final_delivery_queue", restarted)
+    for button in (retry, ack):
+        update = update_for(data=button.callback_data)
+        await delivery_callback(update, SimpleNamespace())
+        assert [x.status for x in restarted.pending(12345)] == ["unknown", "pending"]
+        edit = update.callback_query.edit_message_text.call_args
+        assert "устарела" in edit.args[0]
+    fresh_ack = edit.kwargs["reply_markup"].inline_keyboard[0][0]
+    await delivery_callback(update_for(data=fresh_ack.callback_data), SimpleNamespace())
+    assert [x.payload["text"] for x in restarted.pending(12345)] == ["next"]
+
+
+@pytest.mark.asyncio
+async def test_failed_decision_write_keeps_uncertain_answer_in_history(
+    isolated_final_deliveries, monkeypatch
+):
+    from ccbot.bot.commands import delivery
+
+    q = isolated_final_deliveries
+    item = q.enqueue(12345, "session", {"text": "answer"})
+    await q.attempt(item, AsyncMock(side_effect=TimedOut()))
+    q.defer_to_history(12345, "session")
+    reply = AsyncMock()
+    monkeypatch.setattr(delivery, "safe_reply", reply)
+    await delivery_command(update_for(), SimpleNamespace())
+    retry = reply.call_args.kwargs["reply_markup"].inline_keyboard[0][1]
+    update = update_for(data=retry.callback_data)
+    newer = q.enqueue(12345, "other", {"text": "second"})
+    await q.attempt(newer, AsyncMock(side_effect=TimedOut()))
+
+    def full(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(q, "_write_records", full)
+    await delivery_callback(update, SimpleNamespace())
+    assert (
+        item.history_only and item.status == "unknown" and q.pending(12345) == [newer]
+    )
+    message = update.callback_query.edit_message_text.call_args.args[0]
+    assert "Не удалось сохранить" in message
+    buttons = update.callback_query.edit_message_text.call_args.kwargs["reply_markup"]
+    assert buttons.inline_keyboard[0][1].callback_data == retry.callback_data
+
+
+@pytest.mark.asyncio
 async def test_retry_requires_explicit_owner_and_retains_cooldown(
     isolated_final_deliveries,
 ):
@@ -28,11 +92,11 @@ async def test_retry_requires_explicit_owner_and_retains_cooldown(
     item.status = "unknown"
     item.cooldown_until = 10**12
     q.save()
-    foreign = update_for(42, f"delivery:retry:{item.id}")
+    foreign = update_for(42, f"delivery:retry:{item.decision_key}")
     await delivery_callback(foreign, SimpleNamespace())
     assert item.status == "unknown"
     foreign.callback_query.answer.assert_not_awaited()
-    owner = update_for(data=f"delivery:retry:{item.id}")
+    owner = update_for(data=f"delivery:retry:{item.decision_key}")
     await delivery_callback(owner, SimpleNamespace())
     assert item.status == "pending"
     assert item.cooldown_until == 10**12
@@ -48,7 +112,7 @@ async def test_explicit_received_removes_ambiguous_obligation(
     q = isolated_final_deliveries
     item = q.enqueue(12345, "session", {"text": "answer"})
     item.status = "unknown"
-    update = update_for(data=f"delivery:ack:{item.id}")
+    update = update_for(data=f"delivery:ack:{item.decision_key}")
     await delivery_callback(update, SimpleNamespace())
     assert not q.pending(12345)
     result = update.callback_query.edit_message_text.call_args
@@ -70,7 +134,8 @@ async def test_pending_status_warns_before_explicit_replay(
     await delivery_command(update_for(), SimpleNamespace())
     assert "Проверьте чат перед повтором" in reply.call_args.args[1]
     keyboard = reply.call_args.kwargs["reply_markup"]
-    assert keyboard.inline_keyboard[0][1].callback_data == f"delivery:retry:{item.id}"
+    retry = keyboard.inline_keyboard[0][1].callback_data
+    assert retry == f"delivery:retry:{item.decision_key}"
 
 
 @pytest.mark.asyncio
@@ -95,14 +160,14 @@ async def test_history_cannot_bury_decisions_or_trigger_replay(
     assert reply.await_count == 1
     assert "latest" in reply.call_args.args[1]
     keyboard = reply.call_args.kwargs["reply_markup"].inline_keyboard
-    assert keyboard[0][1].callback_data == f"delivery:retry:{newest.id}"
+    assert keyboard[0][1].callback_data == f"delivery:retry:{newest.decision_key}"
     next_page = next(b for row in keyboard for b in row if "→" in b.text)
     update = update_for(data=next_page.callback_data)
     edit = update.callback_query.edit_message_text = AsyncMock()
     await delivery_callback(update, SimpleNamespace())
     assert "older" in edit.call_args.args[0]
     buttons = edit.call_args.kwargs["reply_markup"].inline_keyboard
-    assert buttons[0][0].callback_data == f"delivery:ack:{older.id}"
+    assert buttons[0][0].callback_data == f"delivery:ack:{older.decision_key}"
     assert older.history_only and older.status == newest.status == "unknown"
     update.callback_query.data = buttons[0][0].callback_data
     await delivery_callback(update, SimpleNamespace())

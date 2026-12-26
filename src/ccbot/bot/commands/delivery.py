@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-import time
+import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
@@ -11,6 +11,8 @@ from telegram.ext import ContextTypes
 from ...handlers.final_snapshot import answer_pages
 from ...handlers.message_sender import safe_edit, safe_reply
 from .._common import is_user_allowed
+
+logger = logging.getLogger(__name__)
 
 
 def _page(
@@ -38,10 +40,11 @@ def _page(
         rows.append(
             [
                 InlineKeyboardButton(
-                    "Ответ получен", callback_data=f"delivery:ack:{item.id}"
+                    "Ответ получен", callback_data=f"delivery:ack:{item.decision_key}"
                 ),
                 InlineKeyboardButton(
-                    "Повторить отправку", callback_data=f"delivery:retry:{item.id}"
+                    "Повторить отправку",
+                    callback_data=f"delivery:retry:{item.decision_key}",
                 ),
             ]
         )
@@ -120,33 +123,22 @@ async def delivery_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         text, keyboard = _page(user.id, parts[1], int(parts[2]))
         await safe_edit(query, text, reply_markup=keyboard)
         return
-    item = next(
-        (
-            r
-            for r in final_delivery_queue.pending(user.id, include_history=True)
-            if r.id == parts[2]
-        ),
-        None,
-    )
-    if item is None or item.status != "unknown":
+    if parts[1] not in ("ack", "retry"):
         return
-    if final_delivery_queue.missing_session(item):
-        text, keyboard = _answer(user.id, item.id, None)
-        await safe_edit(query, text, reply_markup=keyboard)
-        return
-    if parts[1] == "ack":
-        final_delivery_queue.resolve(item)
-        notice = "Получение подтверждено."
-    elif parts[1] == "retry":
-        item.payload.pop("delivery_mode", None)
-        item.status = "pending"
-        item.retry_at = time.time()
-        final_delivery_queue.save()
-        notice = "Ответ поставлен в очередь на повторную отправку."
+    try:
+        applied = final_delivery_queue.reconcile(user.id, parts[2], parts[1])
+    except OSError:
+        logger.exception("Final delivery decision could not be saved")
+        notice = "Не удалось сохранить решение. Попробуйте ещё раз."
+        text, keyboard = _answer(user.id, parts[2].partition(".")[0], None)
     else:
-        return
-    final_delivery_queue.kick()
-    text, keyboard = _page(user.id)
+        if not applied:
+            notice = "Кнопка устарела. Список обновлён."
+        elif parts[1] == "ack":
+            notice = "Получение подтверждено."
+        else:
+            notice = "Ответ поставлен в очередь на повторную отправку."
+        text, keyboard = _page(user.id)
     await safe_edit(query, f"{notice}\n\n{text}", reply_markup=keyboard)
 
 

@@ -119,10 +119,7 @@ def acknowledge_visible_final(
     if not pending or state.delivery_id or state.in_menu_view or state.in_kb_mode:
         return
     for item in visible_final_matches(user_id, state, pending, rendered):
-        if item in final_delivery_queue.records:
-            if state.msg_id is not None:
-                final_delivery_queue.bind_ack(item.id, state.msg_id)
-            final_delivery_queue.resolve(item)
+        final_delivery_queue.confirm_visible(item, state.msg_id)
 
 
 def observe_card_receipt(user_id: int, state: CardState, rendered: str) -> None:

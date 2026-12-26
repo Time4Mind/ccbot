@@ -55,7 +55,7 @@ async def deliver_final(
         get_card_state,
     )
 
-    if item not in final_delivery_queue.records:
+    if not final_delivery_queue.owns(item):
         return True
     if item.message_id is not None:
         # The transport checkpoints this receipt before stripping keyboards.
@@ -94,15 +94,12 @@ async def deliver_final(
     text = _render_with_final_proof(sess, target, item.user_id, final)
     if text is None:
         return False
-    if item.payload["text"] != text:
-        item.payload["text"] = text
-        item.payload["state"]["media_anchor_offset"] = target.media_anchor_offset
-        final_delivery_queue.save()
+    final_delivery_queue.checkpoint_render(item, text, target.media_anchor_offset)
     keyboard = _legacy("build_footer_keyboard")(
         item.user_id, screen="main", is_busy=live.turn_phase is not TurnPhase.IDLE
     )
     async with _carrier_edit_lock(item.user_id):
-        if item not in final_delivery_queue.records:
+        if not final_delivery_queue.owns(item):
             return True
         if item.history_only or _should_buffer(item.user_id, item.session_id, live):
             return None
@@ -185,8 +182,7 @@ async def deliver_final(
             if not edited:
                 raise
             live.last_rendered = text
-            if item in final_delivery_queue.records:
-                final_delivery_queue.bind_ack(item.id, live.msg_id)
+            final_delivery_queue.bind_ack(item.id, live.msg_id)
             remaining = final_delivery_queue.pending(item.user_id, item.session_id)
             if not remaining or remaining == [item]:
                 bg_status.record_finished_delivery(item.user_id, item.session_id)

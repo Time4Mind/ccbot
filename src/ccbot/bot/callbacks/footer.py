@@ -30,6 +30,7 @@ from ...handlers.callback_data import (
     CB_PG_PREV,
 )
 from ...handlers.card_model import TurnPhase
+from ...handlers.card_registry import owns_live_card
 from ...handlers.card_pagination import (
     answer_page_target,
     paginate_events_for_card,
@@ -123,15 +124,36 @@ def _screenshot_done(user_id: int, task: asyncio.Task[None]) -> None:
         logger.error("Screenshot toggle task failed user_id=%s", user_id)
 
 
+def current_stop(query: CallbackQuery, user_id: int) -> bool:
+    sess = session_manager.get_active_session(user_id)
+    if sess is None or query.data != f"{CB_FT_STOP}:{sess.id}":
+        return False
+    return owns_live_card(
+        user_id,
+        sess.id,
+        get_card_state(user_id, sess),
+        getattr(getattr(query, "message", None), "message_id", None),
+    )
+
+
 async def handle(
     query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user: Any
 ) -> bool:
     data = query.data or ""
 
-    if data == CB_FT_STOP:
+    if data == CB_FT_STOP or data.startswith(CB_FT_STOP + ":"):
         sess = session_manager.get_active_session(user.id)
         if sess is None or not sess.window_id:
             await query.answer(t(user.id, "toast.no_session"), show_alert=False)
+            return True
+        state = get_card_state(user.id, sess)
+        source = getattr(getattr(query, "message", None), "message_id", None)
+        if not current_stop(query, user.id):
+            await query.answer(t(user.id, "toast.stale_card"))
+            if data == CB_FT_STOP and owns_live_card(user.id, sess.id, state, source):
+                await refresh_panel(
+                    context.bot, user.id, immediate=True, refresh_keyboard=True
+                )
             return True
         from ...opencode_tls_retry import tls_retries
 
@@ -143,7 +165,6 @@ async def handle(
         # late transcript event from the interrupted turn must not flip the
         # button back to Stop and trap the session in an unclosable state.
         if sess.window_id:
-            state = get_card_state(user.id, sess)
             state.user_stopped = True
             state.pane_busy = False
             state.compacting = False
@@ -151,7 +172,10 @@ async def handle(
             state.turn_phase = TurnPhase.IDLE
             state.stall_watch_active = False
         await query.answer(t(user.id, "toast.esc_sent"))
-        await refresh_panel(context.bot, user.id, immediate=True, refresh_keyboard=True)
+        if owns_live_card(user.id, sess.id, state, source):
+            await refresh_panel(
+                context.bot, user.id, immediate=True, refresh_keyboard=True
+            )
         return True
 
     if data == CB_FT_KILL:

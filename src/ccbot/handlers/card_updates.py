@@ -356,7 +356,9 @@ async def _update_session_card_locked(
     if cooldown <= 0 and (lag <= 0 or elapsed >= lag):
         try:
             with background_telegram_request():
-                edited = await _legacy("_edit_card")(bot, user_id, state, text=text)
+                edited = await _legacy("_edit_card")(
+                    bot, user_id, state, text=text, expected_session_id=sess.id
+                )
         except RetryAfter as exc:
             wait = exc.retry_after
             seconds = (
@@ -643,7 +645,9 @@ async def finalize_task(
                 )
             elif not buffered and state.msg_id is not None:
                 text = _legacy("_render_card")(sess, state, user_id=user_id)
-                await _legacy("_edit_card")(bot, user_id, state, text=text)
+                await _legacy("_edit_card")(
+                    bot, user_id, state, text=text, expected_session_id=sess.id
+                )
 
         if attachments:
             await _legacy("_send_attachments")(bot, user_id, attachments)

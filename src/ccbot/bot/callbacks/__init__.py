@@ -15,7 +15,7 @@ from telegram.ext import ContextTypes
 
 from .._common import is_user_allowed
 from ...handlers import bg_status
-from ...handlers.callback_data import CB_SW_USE
+from ...handlers.callback_data import CB_FT_STOP, CB_SW_USE
 from ...handlers.notifications import (
     get_card_state,
     refresh_panel,
@@ -176,6 +176,13 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     # Every allowed button tap is an explicit user action, including noop
     # buttons that only dismiss Telegram's spinner.
     record_user_activity(user.id)
+    # Stop validates its own carrier before acting. An obsolete button must
+    # not acknowledge the current session's completion or manual check.
+    if (
+        query.data == CB_FT_STOP or query.data.startswith(CB_FT_STOP + ":")
+    ) and not footer.current_stop(query, user.id):
+        await footer.handle(query, context, user)
+        return
     manual_acknowledged = False
     # Session selection acknowledges its explicit target in the switcher;
     # consuming it here would make the same tap immediately enable it again.

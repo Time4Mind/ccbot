@@ -36,6 +36,7 @@ from .card_registry import (
     _inline_screens_enabled,
     _legacy,
     lookup_session_for_message,
+    owns_live_card,
     mark_switcher_active,
     retain_final_session_link,
 )
@@ -287,11 +288,12 @@ async def _edit_card(
     expected_session_id: str | None = None,
 ) -> bool:
     """Serialize Telegram edits with cross-session carrier hand-offs."""
+    message_id = state.msg_id
     async with _carrier_edit_lock(user_id):
-        if expected_session_id is not None:
-            active = session_manager.get_active_session(user_id)
-            if active is None or active.id != expected_session_id:
-                return False
+        if expected_session_id is not None and not owns_live_card(
+            user_id, expected_session_id, state, message_id
+        ):
+            return False
         return await _edit_card_unlocked(
             bot,
             user_id,
@@ -602,7 +604,12 @@ async def _deferred_edit(
                 try:
                     with background_telegram_request():
                         delivered = await _legacy("_edit_card")(
-                            bot, user_id, state, text=text, refresh_pane=refresh_pane
+                            bot,
+                            user_id,
+                            state,
+                            text=text,
+                            refresh_pane=refresh_pane,
+                            expected_session_id=sess.id,
                         )
                 except RetryAfter as exc:
                     wait = exc.retry_after

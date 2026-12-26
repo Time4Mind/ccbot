@@ -145,12 +145,13 @@ async def health_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     from ...final_delivery import final_delivery_queue
 
-    pending = final_delivery_queue.pending(user.id)
-    if pending:
-        unknown = sum(item.status == "unknown" for item in pending)
+    groups = final_delivery_queue.review_groups(user.id)
+    queued = len(groups.get("queue", ()))
+    decisions = len(groups.get("check", ()))
+    if queued or decisions:
         lines += [
             "",
-            f"Ответов в очереди: {len(pending)} · без подтверждения: {unknown}",
+            f"Ответов в очереди: {queued} · Нужно решение: {decisions}",
             "Проверка доставки: /delivery",
         ]
 

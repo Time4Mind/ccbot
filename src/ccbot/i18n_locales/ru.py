@@ -215,6 +215,7 @@ RU: dict[str, str] = {
     "picker.btn.start_fresh": "🆕 С нуля",
     "picker.btn.back_to_dirs": "← К папкам",
     "toast.no_session": "Нет активной сессии",
+    "toast.stale_card": "Кнопка устарела. Нажмите «Стоп» на текущей карточке.",
     "toast.window_gone": "Окно исчезло",
     "toast.esc_sent": "⎋ Esc отправлен",
     "toast.cleared": "🧹 Контекст очищен",

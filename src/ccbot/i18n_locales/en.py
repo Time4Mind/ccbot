@@ -225,6 +225,7 @@ EN: dict[str, str] = {
     "picker.btn.back_to_dirs": "← Back to dirs",
     # Inline toasts
     "toast.no_session": "No active session",
+    "toast.stale_card": "This button has expired. Use Stop on the current card.",
     "toast.window_gone": "Window gone",
     "toast.esc_sent": "⎋ Esc sent",
     "toast.cleared": "🧹 Context cleared",

@@ -161,6 +161,8 @@ def install_fake_tmux(monkeypatch: Any, fake: FakeTmuxManager) -> None:
     """
     targets = [
         "ccbot.tmux_manager",
+        "ccbot.terminal_runtime",
+        "ccbot.bot.commands.info",
         "ccbot.session",
         "ccbot.session_monitor",
         "ccbot.session_recovery",

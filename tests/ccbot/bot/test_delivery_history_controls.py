@@ -18,10 +18,12 @@ async def test_explicit_action_can_settle_a_history_only_unknown_answer(
     query = SimpleNamespace(
         data=f"delivery:{action}:{item.id}",
         answer=AsyncMock(),
-        edit_message_reply_markup=AsyncMock(),
+        edit_message_text=AsyncMock(),
     )
     update = SimpleNamespace(
-        effective_user=SimpleNamespace(id=42), callback_query=query
+        effective_user=SimpleNamespace(id=42),
+        effective_chat=SimpleNamespace(id=42),
+        callback_query=query,
     )
     await delivery.delivery_callback(update, SimpleNamespace())
     driver = AsyncMock(return_value=True)

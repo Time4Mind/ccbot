@@ -270,6 +270,37 @@ def native_picker(monkeypatch):
     p._pickers.clear()
 
 
+@pytest.mark.parametrize("duplicate", [False, True])
+async def test_picker_does_not_retype_choices_confirmed_in_same_frame(
+    native_picker, monkeypatch, duplicate
+):
+    from ccbot.opencode_catalogue import ModelChoice
+
+    picker, native, sess, _ = native_picker
+    native.models = tuple(
+        ModelChoice("openai", str(i), name, ())
+        for i, name in enumerate(("First", "GPT-6 Luna", "GPT-6 Luna Fast"))
+    )
+    native.model = native.models[0]
+    native.model_results[""] = ("First",)
+    other = ModelChoice("other", "missing", "GPT-6 Luna Fast", ())
+    catalogue = (*native.models, other) if duplicate else native.models
+    monkeypatch.setattr(picker, "load_catalogue", AsyncMock(return_value=catalogue))
+    typed = []
+
+    async def type_filter(session, text):
+        typed.append(text)
+        await native.text(session, text)
+
+    monkeypatch.setattr(picker, "_text", type_filter)
+    content, name = await picker.prepare_picker(42, sess, PANEL, "Settings")
+    assert name == picker.UI_NAME and "GPT-6 Luna Fast" in content
+    assert "· other" not in content
+    assert native.filter == "" and not native.submitted_prompts
+    # The second provider is not visible, so still verify it once by name.
+    assert typed == (["GPT-6 Luna", "GPT-6 Luna Fast"] if duplicate else ["GPT-6 Luna"])
+
+
 async def test_running_session_hides_new_cli_only_model(native_picker):
     picker, native, sess, _ = native_picker
     native.models = tuple(m for m in native.models if m.id != "gpt-6.1-terra")

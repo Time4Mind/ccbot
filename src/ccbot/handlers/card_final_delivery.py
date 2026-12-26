@@ -248,4 +248,8 @@ def start_final_deliveries(bot: Bot) -> None:
             _cards.get((item.user_id, item.session_id), CardState()),
         )
 
-    final_delivery_queue.start(lambda item: retry_delivery(bot, item), ready=ready)
+    final_delivery_queue.start(
+        lambda item: retry_delivery(bot, item),
+        ready=ready,
+        session_exists=lambda sid: session_manager.get_session(sid) is not None,
+    )

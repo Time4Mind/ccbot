@@ -71,6 +71,7 @@ def test_file_logging_does_not_duplicate_records_to_stderr(
     tmp_path, monkeypatch
 ) -> None:
     monkeypatch.setenv("CCBOT_DIR", str(tmp_path))
+    monkeypatch.setenv("CCBOT_LOG_FORMAT", "human")
     stderr = StringIO()
     monkeypatch.setattr(sys, "stderr", stderr)
     root = logging.getLogger()
@@ -85,7 +86,14 @@ def test_file_logging_does_not_duplicate_records_to_stderr(
         assert handlers[0].backupCount == 5
 
         root.warning("single destination probe")
+        root.warning(
+            "claude_message",
+            extra={"session_id": "s1", "status": "complete", "text": "private"},
+        )
         handlers[0].flush()
+        content = (tmp_path / "logs" / "bot.log").read_text()
+        assert "session_id=s1" in content and "status=complete" in content
+        assert "private" not in content
         assert (tmp_path / "logs" / "bot.log").read_text().count(
             "single destination probe"
         ) == 1

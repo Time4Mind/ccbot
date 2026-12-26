@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass, field
 import secrets
 import re
+from collections import Counter
 from collections.abc import Callable
 import time
 
@@ -28,6 +30,7 @@ CANCEL = "oc:cancel:"
 PAGE = "oc:page:"
 UI_NAME = "OpenCodePicker"
 PAGE_SIZE = 40
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -119,11 +122,21 @@ async def prepare_picker(
                 models = picker.models
                 pane = await capture_session_pane(sess)
             else:
+                started = time.monotonic()
                 models, pane = await asyncio.gather(
                     load_catalogue(sess), capture_session_pane(sess)
                 )
+                loaded = time.monotonic()
                 if phase == "model":
                     models = await _available_in_dialog(sess, models, pane)
+                logger.info(
+                    "picker_ready session=%s phase=%s catalogue_and_pane_ms=%d dialog_ms=%d choices=%d",
+                    sess.id,
+                    phase,
+                    (loaded - started) * 1000,
+                    (time.monotonic() - loaded) * 1000,
+                    len(models),
+                )
             identity = model_identity(pane, models)
             model = next(
                 (m for m in models if identity and m.name == identity[0]), None
@@ -302,10 +315,12 @@ async def _available_in_dialog(
             raise ValueError("Model dialog closed")
         return [r.strip() for r in dialog[1].splitlines() if r.strip()]
 
+    counts = Counter(m.name for m in models)
+
     def visible(lines: list[str], model: ModelChoice) -> bool:
         return any(
-            _choice_from_row(r) == model.name
-            or r.lstrip("●◉›> ").casefold()
+            (counts[model.name] == 1 and _choice_from_row(r) == model.name)
+            or " ".join(r.lstrip("●◉›> ").split()).casefold()
             == f"{model.name} {model.provider}".casefold()
             for r in lines[2:-1]
         )
@@ -320,13 +335,15 @@ async def _available_in_dialog(
             await _wait(sess, lambda screen: rows(screen)[1:2] == ["Search"])
         )
     found = {m for m in models if visible(initial, m)}
+    searched: set[str] = set()
     for model in models:
-        if model in found:
+        if model in found or model.name in searched:
             continue
         current = rows(await capture_session_pane(sess))
         if len(current) < 2 or current[1] != "Search":
             break
         await _text(sess, model.name)
+        searched.add(model.name)
         try:
             for _ in range(8):
                 await asyncio.sleep(0.035)
@@ -334,9 +351,15 @@ async def _available_in_dialog(
                 if (
                     len(filtered) > 1
                     and filtered[1] == model.name
-                    and visible(filtered, model)
+                    and any(
+                        visible(filtered, m) for m in models if m.name == model.name
+                    )
                 ):
-                    found.add(model)
+                    # The native search for a base model often also proves
+                    # its Fast sibling. Reuse only exact rows in this dialog.
+                    found.update(
+                        m for m in models if m not in found and visible(filtered, m)
+                    )
                     break
         finally:
             current = rows(await capture_session_pane(sess))

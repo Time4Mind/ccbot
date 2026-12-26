@@ -7,6 +7,30 @@ from .card_pagination import _resolved_page_idx, paginate_events_for_card
 from .card_types import CardState, Event
 
 
+def answer_pages(payload: dict[str, Any]) -> list[str]:
+    """Read just the saved final, never the request or a neighbouring turn."""
+    from ..telegram_sender import split_message
+    from .card_delivery_receipts import final_groups
+
+    state = payload.get("state")
+    if not isinstance(state, dict):
+        text = payload.get("text")
+        return split_message(text, 3800) if isinstance(text, str) and text else []
+    events = [Event(**row) for row in state.get("events", [])]
+    index = payload.get("final_index")
+    if not isinstance(index, int) or not 0 <= index < len(events):
+        return []
+    for group in final_groups(events):
+        if any(event is events[index] for event in group.events):
+            return [
+                page
+                for event in group.events
+                for page in split_message(event.text, 3800)
+                if page.strip()
+            ]
+    return []
+
+
 def _answer_events(
     state: CardState, index: int, user_id: int | None
 ) -> tuple[list[Event], int, int | None]:

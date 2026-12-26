@@ -224,8 +224,12 @@ class TestMonitorCheckpointOrdering:
         )
 
     @pytest.mark.asyncio
-    async def test_terminal_offset_is_saved_after_callback(self, tmp_path, monkeypatch):
+    async def test_terminal_offset_is_saved_after_callback(
+        self, tmp_path, monkeypatch, caplog
+    ):
         from ccbot.session import session_manager
+
+        caplog.set_level("INFO", logger="ccbot.session_monitor")
 
         state_file = tmp_path / "monitor_state.json"
         monitor = SessionMonitor(state_file=state_file, poll_interval=0.0)
@@ -262,6 +266,8 @@ class TestMonitorCheckpointOrdering:
         persisted.load()
         assert observed_offsets == [10]
         assert persisted.tracked_sessions["s1"].last_byte_offset == 20
+        assert "role=assistant" in caplog.text and "text_len=4" in caplog.text
+        assert "session=s1: done" not in caplog.text
 
     @pytest.mark.asyncio
     async def test_callback_failure_restores_last_persisted_offset(

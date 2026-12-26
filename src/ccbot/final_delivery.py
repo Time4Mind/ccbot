@@ -75,6 +75,7 @@ class FinalDeliveryQueue:
         self._checkpoint_pending = False
         self._driver: Driver | None = None
         self._ready: Callable[[FinalDelivery], bool] | None = None
+        self._session_exists: Callable[[str], bool] | None = None
 
     def load(self) -> None:
         if self._loaded:
@@ -144,6 +145,29 @@ class FinalDeliveryQueue:
             and (session_id is None or r.session_id == session_id)
             and (include_history or not r.history_only)
         ]
+
+    def missing_session(self, item: FinalDelivery) -> bool:
+        return self._session_exists is not None and not self._session_exists(
+            item.session_id
+        )
+
+    def review_groups(self, user_id: int) -> dict[str, list[FinalDelivery]]:
+        """Newest decisions first for humans; leave sender FIFO untouched."""
+        groups: dict[str, list[FinalDelivery]] = {
+            "check": [],
+            "queue": [],
+            "history": [],
+        }
+        for item in reversed(self.pending(user_id, include_history=True)):
+            if self.missing_session(item):
+                groups["history"].append(item)
+            elif item.status == "unknown":
+                groups["check"].append(item)
+            elif item.history_only:
+                groups["history"].append(item)
+            else:
+                groups["queue"].append(item)
+        return {key: items for key, items in groups.items() if items}
 
     def defer_to_history(self, user_id: int, session_id: str) -> None:
         """Navigation presents saved answers in place, without new sends.
@@ -334,18 +358,23 @@ class FinalDeliveryQueue:
             return False
 
     def start(
-        self, driver: Driver, *, ready: Callable[[FinalDelivery], bool] | None = None
+        self,
+        driver: Driver,
+        *,
+        ready: Callable[[FinalDelivery], bool] | None = None,
+        session_exists: Callable[[str], bool] | None = None,
     ) -> None:
         self.load()
         self._driver = driver
         self._ready = ready
+        self._session_exists = session_exists
         self.kick()
 
     def kick(self) -> None:
         if self._driver is None:
             return
         for item in self.records:
-            if item.history_only:
+            if item.history_only or self.missing_session(item):
                 continue
             key = (item.user_id, item.session_id)
             if key not in self.tasks or self.tasks[key].done():
@@ -370,6 +399,10 @@ class FinalDeliveryQueue:
         assert self._driver is not None
         while pending := self.pending(*key):
             item = pending[0]
+            # A purged session cannot become ready by polling. Keep the
+            # snapshot intact for manual reconciliation and future kicks.
+            if self.missing_session(item):
+                return
             if item.status == "unknown":
                 return
             if item.status == "preparing":

@@ -138,6 +138,20 @@ def _prune_expired_logs(logs_dir: Path) -> None:
                 os.unlink(name)
 
 
+class HumanFormatter(logging.Formatter):
+    """Keep event metadata searchable without copying arbitrary extras."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        line = super().format(record)
+        if record.msg not in ("agent_event_observed", "claude_message"):
+            return line
+        return line + "".join(
+            f" {key}={record.__dict__[key]}"
+            for key in ("session_id", "status", "role", "content_type", "text_len")
+            if key in record.__dict__
+        )
+
+
 class JsonFormatter(logging.Formatter):
     """Single-line JSON per record, with ``extra={}`` keys hoisted to the top."""
 
@@ -185,7 +199,7 @@ def configure_logging() -> None:
     fmt = (
         JsonFormatter()
         if _resolve_format() == "json"
-        else logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        else HumanFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     )
 
     stderr_handler = logging.StreamHandler(sys.stderr)

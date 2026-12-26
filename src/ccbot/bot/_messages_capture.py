@@ -116,8 +116,7 @@ async def route_reply_quote(update: Update, user_id: int, text: str) -> bool:
     Returns True iff the message was fully handled and ``text_handler``
     must ``return`` (sent to the quoted session, send error, or quoted
     message has no session). Returns False to fall through to the
-    active-session dispatch — both when there is no reply-quote at all
-    and when the quoted session is dead (a warning is emitted first).
+    active-session dispatch only for unbound or current-session replies.
     """
     assert update.message is not None
     reply = update.message.reply_to_message
@@ -153,14 +152,9 @@ async def route_reply_quote(update: Update, user_id: int, text: str) -> bool:
                 return True
             await safe_reply(update.message, f"❌ {sm}")
             return True
-    elif target is not None and target.state not in ("active", "idle"):
-        # User aimed at a dead session (archived/lost/completed).
-        # Silent fallback would route to active with no signal —
-        # tell them so the routing surprise is visible. Falls
-        # through to the active-session dispatch below.
-        await safe_reply(
-            update.message,
-            f"⚠ \\[{target.name or target.id}\\] is {target.state} — "
-            "routing to the active session instead.",
-        )
+    if not same_as_active:
+        from .quoted_reply import offer
+
+        await offer(update, user_id, target_sid)
+        return True
     return False

@@ -19,6 +19,11 @@ from ...handlers.callback_data import (
     CB_CONF_KILL_YES,
 )
 from ...handlers.cleanup import teardown_session_runtime
+from ...handlers.directory_browser import (
+    clear_browse_state,
+    leave_instruction_editor,
+    remember_picker,
+)
 from ...session_models import reserve_owner
 from ...handlers.menu import build_footer_keyboard
 from ...handlers.message_sender import safe_reply
@@ -28,7 +33,9 @@ from ...tmux_manager import tmux_manager
 from ...startup_queue import (
     begin_startup_queue,
     bind_startup_queue,
-    cancel_startup_queue,
+    StartupFlow,
+    fail_startup_queue,
+    report_failed_startup_entries,
 )
 from .._common import (
     active_window,
@@ -54,11 +61,31 @@ async def new_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
     if not update.message:
         return
-    reply_message = update.message
-
     # Open capture before authentication, filesystem and Telegram awaits.
     # Non-blocking voice handlers can otherwise race into the old session.
+    clear_browse_state(context.user_data)
     startup_flow = begin_startup_queue(user.id)
+    try:
+        await _start_new(update, context, startup_flow)
+    except Exception:
+        if startup_flow.window_id is None and startup_flow.session_id is None:
+            await report_failed_startup_entries(
+                fail_startup_queue(user.id, flow=startup_flow)
+            )
+        raise
+
+
+async def _start_new(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, startup_flow: StartupFlow
+) -> None:
+    user = update.effective_user
+    assert user is not None and update.message is not None
+    reply_message = update.message
+
+    async def fail() -> None:
+        await report_failed_startup_entries(
+            fail_startup_queue(user.id, flow=startup_flow)
+        )
 
     args = (update.message.text or "").split(maxsplit=2)
     name_arg = args[1] if len(args) > 1 else ""
@@ -68,7 +95,7 @@ async def new_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     if path_arg:
         if node_id != "local":
-            cancel_startup_queue(user.id)
+            await fail()
             await safe_reply(
                 update.message,
                 "❌ A path cannot be resolved on a remote node from this command. "
@@ -76,7 +103,7 @@ async def new_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             )
             return
         if not enabled_backends:
-            cancel_startup_queue(user.id)
+            await fail()
             await safe_reply(update.message, "❌ No available backend on local node")
             return
         preferred_backend = session_manager.get_default_backend(user.id)
@@ -89,7 +116,10 @@ async def new_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if backend == "codex":
             from .auth import ensure_codex_authenticated
 
-            if not await ensure_codex_authenticated(context.bot, user.id):
+            if not await ensure_codex_authenticated(
+                context.bot, user.id, backend=backend
+            ):
+                await fail()
                 await safe_reply(
                     update.message,
                     t(user.id, "auth.codex.required"),
@@ -109,11 +139,6 @@ async def new_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 return
             if created_session.window_id not in (failed_window_id, ""):
                 return
-            from ...startup_queue import (
-                fail_startup_queue,
-                report_failed_startup_entries,
-            )
-
             queued = fail_startup_queue(
                 user.id,
                 flow=startup_flow,
@@ -149,13 +174,7 @@ async def new_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         success, message, created_wname, created_wid = create_result
         if not success:
             startup_window_published.set()
-            from ...startup_queue import (
-                fail_startup_queue,
-                report_failed_startup_entries,
-            )
-
-            queued = fail_startup_queue(user.id, flow=startup_flow)
-            await report_failed_startup_entries(queued)
+            await fail()
             await safe_reply(update.message, f"❌ {message}")
             return
         session_manager.mark_window_starting(
@@ -189,7 +208,7 @@ async def new_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         context.user_data["_pending_session_name"] = name_arg
     only_backend = next(iter(enabled_backends), None)
     if only_backend is None:
-        cancel_startup_queue(user.id)
+        await fail()
         await safe_reply(update.message, f"❌ Node {node_id} has no available backend")
         return
     if len(enabled_backends) > 1:
@@ -198,11 +217,12 @@ async def new_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if context.user_data is not None:
             context.user_data["menu_origin"] = "main"
             context.user_data["_new_session_node_id"] = node_id
-        await safe_reply(
+        sent = await safe_reply(
             update.message,
             t(user.id, "backend.choose"),
             reply_markup=build_backend_picker(user.id, node_id=node_id),
         )
+        remember_picker(context.user_data, sent)
         return
     if context.user_data is not None:
         context.user_data["_new_session_backend"] = only_backend
@@ -214,7 +234,8 @@ async def new_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     )
     if context.user_data is not None:
         context.user_data["menu_origin"] = "main"
-    await safe_reply(update.message, msg_text, reply_markup=keyboard)
+    sent = await safe_reply(update.message, msg_text, reply_markup=keyboard)
+    remember_picker(context.user_data, sent)
 
 
 # --- /kill ---
@@ -327,6 +348,7 @@ async def menu_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     from ..callbacks.more_menu import begin_menu_refresh, render_menu_text
 
     logger.info("menu_requested message_id=%s", update.message.message_id)
+    leave_instruction_editor(context.user_data)
     text = render_menu_text(user.id, refreshing=True)
     keyboard = build_footer_keyboard(user.id, screen="more")
     sent = await safe_reply(update.message, text, reply_markup=keyboard)

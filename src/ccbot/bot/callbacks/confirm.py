@@ -64,13 +64,22 @@ async def handle(
         return True
 
     if data.startswith(CB_CONF_DEL_YES):
-        sid = data[len(CB_CONF_DEL_YES) :]
-        if session_manager.delete_session(sid):
+        from .archive import delete_action, restoring
+
+        sid = data[len(CB_CONF_DEL_YES) :].partition(":")[0]
+        sess = session_manager.get_session(sid)
+        if (
+            sess is not None
+            and sess.state in ("archived", "completed", "lost")
+            and not restoring(sid)
+            and data == delete_action(sess)
+            and session_manager.delete_session(sid)
+        ):
             await open_more_in_place(query, user.id)
             await query.answer(t(user.id, "toast.deleted"))
         else:
             await open_more_in_place(query, user.id)
-            await query.answer(t(user.id, "toast.already_gone"), show_alert=False)
+            await query.answer("Подтверждение устарело. Откройте архив заново.")
         return True
 
     if data == CB_CONF_DEL_NO:

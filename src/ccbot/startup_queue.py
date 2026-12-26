@@ -46,7 +46,19 @@ class StartupFlow:
 
 _flows: dict[int, StartupFlow] = {}
 _CONTROL_COMMANDS = frozenset(
-    {"archive", "health", "help", "kill", "login", "menu", "new", "stop", "usage"}
+    {
+        "archive",
+        "delivery",
+        "health",
+        "help",
+        "kill",
+        "login",
+        "menu",
+        "new",
+        "requests",
+        "stop",
+        "usage",
+    }
 )
 
 
@@ -185,6 +197,12 @@ async def capture_startup_message(
     if state == STATE_NAMING_DIRECTORY and update.message.text is not None:
         return
     text = (update.message.text or "").strip()
+    if text and text != "." and not text.startswith("/"):
+        from .bot.inbound import quoted_session_id
+
+        owner = quoted_session_id(user.id, update.message)
+        if owner and owner != flow.session_id:
+            return
     from .request_commands import REQUEST_ACTION
 
     if REQUEST_ACTION.fullmatch(text):

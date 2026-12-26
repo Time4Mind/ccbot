@@ -119,6 +119,46 @@ async def test_startup_admission_survives_restart_and_resumes_fifo_in_original_s
     await shutdown_inbound_queues()
 
 
+async def test_restart_after_restore_published_resumes_only_in_original_session(
+    tmp_path, monkeypatch
+):
+    import asyncio
+    from telegram.ext import Application
+    from ccbot.bot import inbound
+    from ccbot.session import session_manager
+    from ccbot.inbound_queue import has_pending_inbound, shutdown_inbound_queues
+
+    original = Session(id="old", name="old", state="archived", window_id="")
+    store = recovery_module.InputRecovery(tmp_path / "requests.json")
+    monkeypatch.setattr(recovery_module, "input_recovery", store)
+    input_startup.admit_entry(SimpleNamespace(update=update(31)), original)
+    original.window_id, original.state = "@restored", "active"
+    monkeypatch.setattr(
+        session_manager, "get_session", lambda sid: original if sid == "old" else None
+    )
+    monkeypatch.setattr(session_manager, "is_window_starting", lambda wid: False)
+    received = []
+
+    async def receive(upd, ctx, wid):
+        received.append((upd.message.message_id, wid))
+        return True
+
+    monkeypatch.setattr(inbound, "_run_text", receive)
+    app = Application.builder().token("1:testing").build()
+    for _ in range(2):
+        restarted = recovery_module.InputRecovery(store.path)
+        monkeypatch.setattr(recovery_module, "input_recovery", restarted)
+        restarted.start(app)
+        try:
+            async with asyncio.timeout(2):
+                while has_pending_inbound("@restored"):
+                    await asyncio.sleep(0)
+            assert received == [(31, "@restored")]
+        finally:
+            await restarted.shutdown()
+            await shutdown_inbound_queues()
+
+
 def test_late_restore_failure_keeps_user_selected_other_session():
     manager = SimpleNamespace(
         active_sessions={42: "new-choice"},

@@ -377,13 +377,13 @@ async def handle(
     elif data.startswith(CB_ST_DEFAULT_DIR):
         if data[len(CB_ST_DEFAULT_DIR) :] != "pick":
             return False
-        from ...handlers.directory_browser import clear_browse_state
+        from .._new_session_flow import cancel_for_active_card
         from .dir_browser import open_directory_browser
 
-        if context.user_data is not None:
-            clear_browse_state(context.user_data)
-            context.user_data["_directory_selection_target"] = "default_session"
-        await open_directory_browser(query, context, user.id, node_id="local")
+        cancel_for_active_card(user.id, context.user_data)
+        await open_directory_browser(
+            query, context, user.id, node_id="local", for_default=True
+        )
         await query.answer()
         return True
     elif data.startswith(CB_ST_LAG):

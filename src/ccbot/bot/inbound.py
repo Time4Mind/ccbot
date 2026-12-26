@@ -275,6 +275,20 @@ def _capture_pending_transfer(
     return capture_transfer_message(update, context, session_id=session_id)
 
 
+def quoted_session_id(user_id: int, message: Any) -> str | None:
+    reply = getattr(message, "reply_to_message", None)
+    mid = getattr(reply, "message_id", None)
+    if not isinstance(mid, int):
+        return None
+    owner = lookup_session_for_message(user_id, mid)
+    if owner:
+        return owner
+    from ..keyboard_cleanup import cleanup_queue
+
+    cleanup_queue.load()
+    return cleanup_queue.final_sessions.get((user_id, mid))
+
+
 async def text_intake_handler(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> bool:
@@ -292,12 +306,7 @@ async def text_intake_handler(
         return await text_handler(update, context)
     target_wid = None
     if not is_dot and user is not None and update.message is not None:
-        reply = getattr(update.message, "reply_to_message", None)
-        target_sid = (
-            lookup_session_for_message(user.id, reply.message_id)
-            if reply is not None
-            else None
-        )
+        target_sid = quoted_session_id(user.id, update.message)
         target = session_manager.get_session(target_sid) if target_sid else None
         if (
             target is not None
@@ -305,6 +314,13 @@ async def text_intake_handler(
             and target.state in ("active", "idle")
         ):
             target_wid = target.window_id
+        elif target_sid:
+            from .quoted_reply import offer
+
+            if not is_user_allowed(user.id):
+                return False
+            await offer(update, user.id, target_sid)
+            return True
         if _capture_pending_transfer(
             update, context, target.id if target_wid and target else None
         ):

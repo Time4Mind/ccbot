@@ -224,6 +224,7 @@ class SessionMapMixin:
         window_id: str,
         window_name: str,
         transcript_path: Path,
+        activate: bool = True,
     ) -> None:
         """Publish a native Codex resume before exposing it as active.
 
@@ -258,7 +259,8 @@ class SessionMapMixin:
             state.backend = sess.backend
             state.transcript_path = str(transcript_path)
             self.set_session_window(sess.id, window_id)
-            self.set_active_session(user_id, sess.id)
+            if activate:
+                self.set_active_session(user_id, sess.id)
 
     async def remove_provider_session_bindings(self, session_id: str) -> set[str]:
         """Remove all persisted and in-memory window bindings for a provider id."""

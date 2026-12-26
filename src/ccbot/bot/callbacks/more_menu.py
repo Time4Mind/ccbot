@@ -119,6 +119,9 @@ async def handle(
     _menu_views.pop(user.id, None)
 
     if data == CB_MM_BACK:
+        from ...handlers.directory_browser import leave_instruction_editor
+
+        leave_instruction_editor(getattr(context, "user_data", None))
         text = render_menu_text(user.id)
         keyboard = build_footer_keyboard(user.id, screen="more")
         await set_view(query, context.bot, user.id, text, keyboard)

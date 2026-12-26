@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ccbot.bot.callbacks import footer
+from ccbot.handlers import card_registry
 from ccbot.handlers.callback_data import CB_FT_STOP
 from ccbot.handlers.card_model import CardState, Event, TurnPhase, _card_is_busy
 from ccbot.handlers.card_surface import surface_card_after_message
@@ -29,7 +30,12 @@ async def test_stop_immediately_makes_session_closable_and_survives_stale_workin
     )
     state.compacting = compacting
     state.pane_status = "Compact · ⏳ 18s" if compacting else ""
-    query = SimpleNamespace(data=CB_FT_STOP, answer=AsyncMock())
+    monkeypatch.setitem(card_registry._cards, (42, sess.id), state)
+    query = SimpleNamespace(
+        data=f"{CB_FT_STOP}:{sess.id}",
+        message=SimpleNamespace(message_id=9),
+        answer=AsyncMock(),
+    )
     context = SimpleNamespace(bot=object())
     user = SimpleNamespace(id=42)
     refresh = AsyncMock(return_value=True)
@@ -95,7 +101,12 @@ async def test_stop_routes_remote_escape_without_local_tmux(
     monkeypatch.setattr(footer, "get_card_state", lambda *_a: state)
     monkeypatch.setattr(footer, "send_session_key", send_key, raising=False)
     monkeypatch.setattr(footer, "refresh_panel", AsyncMock(return_value=True))
-    query = SimpleNamespace(data=CB_FT_STOP, answer=AsyncMock())
+    monkeypatch.setitem(card_registry._cards, (42, sess.id), state)
+    query = SimpleNamespace(
+        data=f"{CB_FT_STOP}:{sess.id}",
+        message=SimpleNamespace(message_id=9),
+        answer=AsyncMock(),
+    )
 
     assert await footer.handle(
         query, SimpleNamespace(bot=object()), SimpleNamespace(id=42)

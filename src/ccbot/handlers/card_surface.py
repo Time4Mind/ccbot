@@ -29,6 +29,7 @@ from .card_registry import (
     _card_lock,
     _carrier_edit_lock,
     _legacy,
+    owns_live_card,
 )
 from .card_seed import get_card_state
 from .card_transport import _deferred_edit
@@ -427,14 +428,7 @@ async def _refresh_panel_ready(
         state.pending_edit = None
         # The awaited task may have yielded long enough for a carrier or
         # active-session hand-off. Never paint the old page onto a new owner.
-        current_active = session_manager.get_active_session(user_id)
-        if (
-            current_active is None
-            or current_active.id != active.id
-            or _cards.get((user_id, active.id)) is not state
-            or state.msg_id != original_msg_id
-            or state.in_menu_view
-        ):
+        if not owns_live_card(user_id, active.id, state, original_msg_id):
             return False
     if not immediate:
         lag = _effective_refresh_lag(user_id)
@@ -463,6 +457,7 @@ async def _refresh_panel_ready(
         state,
         text=text,
         refresh_pane=(not immediate if refresh_pane is None else refresh_pane),
+        expected_session_id=active.id,
     ):
         state.last_rendered = text
         state.last_edit_ts = time.monotonic()
@@ -534,7 +529,9 @@ async def card_timer_loop(bot: Bot) -> None:
                         if text == state.last_rendered:
                             continue
                         with background_telegram_request():
-                            if await _legacy("_edit_card")(bot, uid, state, text=text):
+                            if await _legacy("_edit_card")(
+                                bot, uid, state, text=text, expected_session_id=sid
+                            ):
                                 state.last_rendered = text
                                 state.last_edit_ts = time.monotonic()
                 except asyncio.CancelledError:

@@ -194,7 +194,9 @@ async def maybe_finalize_stalled(
     refresh_now = time.monotonic()
     if refresh_now - state.last_stall_pane_refresh_ts >= _STALL_PANE_REFRESH_SECONDS:
         text = _legacy("_render_card")(sess, state, user_id=user_id)
-        if await _legacy("_edit_card")(bot, user_id, state, text=text):
+        if await _legacy("_edit_card")(
+            bot, user_id, state, text=text, expected_session_id=sess.id
+        ):
             state.last_rendered = text
             state.last_edit_ts = refresh_now
         state.last_stall_pane_refresh_ts = refresh_now

@@ -234,7 +234,10 @@ def _footer_top_row(
             active and active.backend == "opencode" and tls_retries.progress(active)
         ):
             row.append(
-                InlineKeyboardButton(t(user_id, "btn.stop"), callback_data=CB_FT_STOP)
+                InlineKeyboardButton(
+                    t(user_id, "btn.stop"),
+                    callback_data=f"{CB_FT_STOP}:{active.id}" if active else CB_FT_STOP,
+                )
             )
         else:
             row.append(

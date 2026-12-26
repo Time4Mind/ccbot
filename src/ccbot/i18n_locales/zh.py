@@ -191,6 +191,7 @@ ZH: dict[str, str] = {
     "picker.btn.start_fresh": "🆕 从零开始",
     "picker.btn.back_to_dirs": "← 返回目录",
     "toast.no_session": "无活动会话",
+    "toast.stale_card": "此按钮已失效。请在当前卡片上点击停止。",
     "toast.window_gone": "窗口已消失",
     "toast.esc_sent": "⎋ 已发送 Esc",
     "toast.cleared": "🧹 上下文已清空",

@@ -190,7 +190,9 @@ async def test_late_user_event_does_not_undo_explicit_page_selection(monkeypatch
         ]
     )
 
-    async def fake_edit_card(b, uid, st, *, text, reply_markup=None):
+    async def fake_edit_card(
+        b, uid, st, *, text, reply_markup=None, expected_session_id=None
+    ):
         rendered.append(text)
         return True
 
@@ -304,7 +306,9 @@ async def test_concurrent_update_session_card_spawns_once(monkeypatch):
 
     edits: list[Any] = []
 
-    async def fake_edit_card(b, uid, st, *, text, reply_markup=None):
+    async def fake_edit_card(
+        b, uid, st, *, text, reply_markup=None, expected_session_id=None
+    ):
         edits.append(text)
         return True
 
@@ -355,7 +359,9 @@ async def test_repost_card_race_with_update_spawns_once(monkeypatch):
 
     edits: list[Any] = []
 
-    async def fake_edit_card(b, uid, st, *, text, reply_markup=None):
+    async def fake_edit_card(
+        b, uid, st, *, text, reply_markup=None, expected_session_id=None
+    ):
         edits.append(text)
         return True
 
@@ -398,7 +404,9 @@ async def test_serial_calls_still_spawn_then_edit(monkeypatch):
         st.msg_id = 3000
         sent.append(st.msg_id)
 
-    async def fake_edit_card(b, uid, st, *, text, reply_markup=None):
+    async def fake_edit_card(
+        b, uid, st, *, text, reply_markup=None, expected_session_id=None
+    ):
         edits.append(text)
         return True
 
@@ -477,7 +485,9 @@ async def test_finalize_then_immediate_event_no_duplicate(monkeypatch):
         st.msg_id = 4000 + len(sent)
         sent.append(st.msg_id)
 
-    async def fake_edit_card(b, uid, st, *, text, reply_markup=None):
+    async def fake_edit_card(
+        b, uid, st, *, text, reply_markup=None, expected_session_id=None
+    ):
         edits.append(text)
         return True
 
@@ -554,7 +564,9 @@ async def test_repost_intent_blocks_concurrent_spawn(monkeypatch):
         st.msg_id = 5000 + len(sent)
         sent.append(st.msg_id)
 
-    async def fake_edit_card(b, uid, st, *, text, reply_markup=None):
+    async def fake_edit_card(
+        b, uid, st, *, text, reply_markup=None, expected_session_id=None
+    ):
         return True
 
     monkeypatch.setattr(notifications, "_send_card", fake_send_card)

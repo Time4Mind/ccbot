@@ -451,6 +451,22 @@ def lookup_session_for_message(user_id: int, message_id: int) -> str | None:
     return _msg_to_session.get((user_id, message_id))
 
 
+def owns_live_card(
+    user_id: int, session_id: str, state: CardState, message_id: int | None
+) -> bool:
+    """Check both sides of a hand-off: a Telegram message can change sessions."""
+    active = session_manager.get_active_session(user_id)
+    return (
+        active is not None
+        and active.id == session_id
+        and message_id is not None
+        and state.msg_id == message_id
+        and _cards.get((user_id, session_id)) is state
+        and lookup_session_for_message(user_id, message_id) in (None, session_id)
+        and not state.in_menu_view
+    )
+
+
 def latest_registered_session_message(user_id: int, session_id: str) -> int | None:
     """Find the newest known card, including a final with a session link."""
     return max(

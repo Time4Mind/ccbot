@@ -16,7 +16,7 @@ async def test_explicit_action_can_settle_a_history_only_unknown_answer(
     queue.defer_to_history(42, "session")
     monkeypatch.setattr(delivery, "is_user_allowed", lambda _: True)
     query = SimpleNamespace(
-        data=f"delivery:{action}:{item.id}",
+        data=f"delivery:{action}:{item.decision_key}",
         answer=AsyncMock(),
         edit_message_text=AsyncMock(),
     )

@@ -7,7 +7,7 @@ have a known Telegram identity and can safely be repeated after a lost reply.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import timedelta
 import json
 import logging
@@ -57,6 +57,15 @@ class FinalDelivery:
     def history_only(self) -> bool:
         return self.payload.get("delivery_mode") == "history"
 
+    @property
+    def decision_key(self) -> str:
+        """An answer has a stable id, but each manual retry consumes its buttons."""
+        return f"{self.id}.{self.payload.get('decision_round', 0)}"
+
+    def recover_interrupted(self) -> None:
+        """A known Telegram identity is safe to reconcile after restart or cancellation."""
+        self.status = "pending" if self.message_id is not None else "unknown"
+
 
 Driver = Callable[[FinalDelivery], Awaitable[bool | None]]
 
@@ -97,7 +106,7 @@ class FinalDeliveryQueue:
                 item.status = "pending"
             if item.status == "in_flight":
                 recovered = True
-                item.status = "pending" if item.message_id is not None else "unknown"
+                item.recover_interrupted()
         self.records = records
         self.completed_keys = raw.get("completed_keys", [])
         self._loaded = True
@@ -199,6 +208,41 @@ class FinalDeliveryQueue:
             if wakeup is not None:
                 wakeup.set()
 
+    def reconcile(self, user_id: int, decision_key: str, action: str) -> bool:
+        """Consume one current decision, synchronously, before waking senders."""
+        self.load()
+        for index, item in enumerate(self.records):
+            if item.user_id != user_id or item.decision_key != decision_key:
+                continue
+            if (
+                item.status != "unknown"
+                or item.message_id is not None
+                or self.missing_session(item)
+            ):
+                return False
+            if action == "ack":
+                self.resolve(item)
+            elif action == "retry":
+                # Stage on a copy: even an already running worker must not see
+                # permission to send until the journal write has succeeded.
+                payload = item.payload.copy()
+                payload.pop("delivery_mode", None)
+                payload["decision_round"] = payload.get("decision_round", 0) + 1
+                retry = replace(
+                    item, status="pending", payload=payload, retry_at=time.time()
+                )
+                records = self.records.copy()
+                records[index] = retry
+                self._write_records(records, self.completed_keys)
+                item.payload = payload
+                item.retry_at = retry.retry_at
+                item.status = retry.status
+            else:
+                return False
+            self.kick()
+            return True
+        return False
+
     def contains_event(self, event_key: str) -> bool:
         self.load()
         return event_key in self.completed_keys or any(
@@ -232,15 +276,63 @@ class FinalDeliveryQueue:
             payload,
             status="preparing" if preparing else "pending",
         )
-        self.records.append(item)
-        self.save()
+        records = [*self.records, item]
+        self._write_records(records, self.completed_keys)
+        self.records = records
         logger.info("final_delivery_queued id=%s session=%s", item.id, session_id)
         return item
+
+    def owns(self, item: FinalDelivery) -> bool:
+        return any(row is item for row in self.records)
+
+    async def prepared(
+        self, item: FinalDelivery, payload: dict[str, Any], driver: Driver | None
+    ) -> None:
+        """Replace the minimal snapshot without losing a concurrent history switch."""
+        if not self.owns(item) or item.status != "preparing":
+            return
+        for key in ("event_key", "delivery_mode"):
+            if key in item.payload:
+                payload[key] = item.payload[key]
+        item.payload = payload
+        if driver is not None:
+            await self.attempt(item, driver)
+        if item.status == "preparing":
+            self.release_preparation(item)
+        else:
+            self.kick()
+
+    def release_preparation(self, item: FinalDelivery) -> None:
+        """Release the FIFO even if card seeding or the first render failed."""
+        if item.status == "preparing" and self.owns(item):
+            item.status = "pending"
+            self._try_checkpoint()
+            self.kick()
+
+    def checkpoint_render(
+        self, item: FinalDelivery, text: str, media_anchor_offset: int | None
+    ) -> None:
+        if self.owns(item) and item.payload["text"] != text:
+            item.payload["text"] = text
+            item.payload["state"]["media_anchor_offset"] = media_anchor_offset
+            self.save()
+
+    def confirm_visible(self, item: FinalDelivery, message_id: int | None) -> None:
+        """Settle a matched card repaint, ignoring already settled snapshots."""
+        if not self.owns(item):
+            return
+        if message_id is not None:
+            self.bind_ack(item.id, message_id)
+        self.resolve(item)
 
     def bind_ack(self, delivery_id: str, message_id: int) -> None:
         """Checkpoint the known identity before any post-send UI bookkeeping."""
         for item in self.records:
             if item.id == delivery_id:
+                if item.message_id == message_id:
+                    # The card may already belong to another session by the
+                    # time the driver returns the same transport receipt.
+                    return
                 item.message_id = message_id
                 self.save()
                 from .keyboard_cleanup import cleanup_queue
@@ -284,7 +376,7 @@ class FinalDeliveryQueue:
 
     async def attempt(self, item: FinalDelivery, driver: Driver) -> bool | None:
         async with self._locks.setdefault(item.id, asyncio.Lock()):
-            if item not in self.records:
+            if not self.owns(item):
                 return True
             if item.history_only:
                 return None
@@ -302,7 +394,7 @@ class FinalDeliveryQueue:
             try:
                 delivered = await driver(item)
             except asyncio.CancelledError:
-                item.status = "pending" if item.message_id is not None else "unknown"
+                item.recover_interrupted()
                 self.save()
                 raise
             except RetryAfter as exc:
@@ -333,7 +425,7 @@ class FinalDeliveryQueue:
                     item.id,
                     type(exc).__name__,
                 )
-            if item not in self.records:
+            if not self.owns(item):
                 return True
             if delivered is None:
                 item.status = "pending"

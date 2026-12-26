@@ -9,6 +9,9 @@ the active session → its tmux window → ``send_to_window`` → the fake tmux'
 
 from __future__ import annotations
 
+import asyncio
+from unittest.mock import AsyncMock
+
 import pytest
 
 from ccbot.bot.messages import text_handler
@@ -40,6 +43,86 @@ def _ctx(fake_bot):
         user_data: dict = {}
 
     return _Ctx()
+
+
+@pytest.mark.parametrize("mode", ["picker", "changed", "literal"])
+async def test_dot_behind_blocked_input_only_confirms_the_visible_picker(
+    fake_tmux, fake_bot, monkeypatch, mode
+):
+    from ccbot.bot import inbound
+    from ccbot.handlers.card_surface import shutdown_card_surface_tasks
+    from ccbot.inbound_queue import has_pending_inbound, shutdown_inbound_queues
+
+    picker = (
+        "Select model esc\nSearch\nOpenAI\nGPT-6 Luna  OpenAI\n"
+        "Connect provider ctrl+a\n┃\n┃ Build · GPT-6 Luna OpenAI\n/tmp/lab ctrl+p commands"
+    )
+    fake_tmux.add_window("@100", name="active", pane=picker)
+    sess = seed_session(
+        session_manager,
+        sid="aaaa1111",
+        name="active",
+        window_id="@100",
+        workdir="/tmp/active",
+        active_for=USER_ID,
+    )
+    sess.backend = "opencode"
+    entered, release = asyncio.Event(), asyncio.Event()
+    delivered = []
+
+    async def blocked(update, ctx, wid):
+        entered.set()
+        await release.wait()
+        delivered.append((wid, update.message.text))
+        return True
+
+    def update(mid, text):
+        msg = FakeReplyMessage(message_id=mid, chat_id=USER_ID, bot=fake_bot, text=text)
+        return FakeUpdate(user=FakeUser(USER_ID), message=msg)
+
+    ctx = _ctx(fake_bot)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(inbound, "_run_text", blocked)
+            await inbound.text_intake_handler(update(6001, "first"), ctx)
+            await asyncio.wait_for(entered.wait(), 1)
+        if mode == "literal":
+            fake_tmux.set_pane("@100", "idle")
+        if mode == "changed":
+            monkeypatch.setattr(
+                fake_tmux, "capture_pane", AsyncMock(side_effect=[picker, "idle"])
+            )
+        monkeypatch.setattr(
+            "ccbot.bot.callbacks.interactive_ui._refresh_after_selection", AsyncMock()
+        )
+        await inbound.text_intake_handler(update(6002, "."), ctx)
+        assert delivered == []
+        expected = [("@100", "Enter", False, False)] if mode == "picker" else []
+        assert fake_tmux.sent == expected
+        if mode == "literal":
+            fake_tmux.set_pane("@100", picker)
+            monkeypatch.setattr(
+                "ccbot.bot.messages._intercept_if_pending_ui",
+                AsyncMock(return_value=False),
+            )
+            monkeypatch.setattr(
+                "ccbot.bot.messages._dispatch_text_to_active",
+                AsyncMock(return_value=True),
+            )
+        release.set()
+        async with asyncio.timeout(2):
+            while has_pending_inbound("@100"):
+                await asyncio.sleep(0.01)
+        assert delivered == [("@100", "first")]
+        assert fake_tmux.sent == expected
+        if mode == "literal":
+            from ccbot.bot import messages
+
+            assert messages._dispatch_text_to_active.await_args.args[-1] == "."
+    finally:
+        release.set()
+        await shutdown_inbound_queues()
+        await shutdown_card_surface_tasks()
 
 
 @pytest.mark.asyncio

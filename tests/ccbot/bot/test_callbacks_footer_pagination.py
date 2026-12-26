@@ -18,6 +18,12 @@ from ccbot.startup_queue import (
 )
 
 
+def page_query(action: str):
+    return SimpleNamespace(
+        data=f"{action}:s1", message=SimpleNamespace(message_id=9), answer=AsyncMock()
+    )
+
+
 @pytest.fixture(autouse=True)
 def _clean_startup_queue() -> None:
     reset_startup_queues_for_test()
@@ -30,7 +36,7 @@ async def test_pagination_answers_first_and_rolls_back_failed_paint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     order: list[str] = []
-    query = SimpleNamespace(data=CB_PG_PREV)
+    query = page_query(CB_PG_PREV)
     query.answer = AsyncMock(side_effect=lambda: order.append("answer"))
     context = SimpleNamespace(bot=SimpleNamespace())
     user = SimpleNamespace(id=42)
@@ -63,7 +69,7 @@ async def test_pagination_answers_first_and_rolls_back_failed_paint(
 async def test_pagination_wraps_cyclically(
     monkeypatch: pytest.MonkeyPatch, callback: str, current: int, expected: int
 ) -> None:
-    query = SimpleNamespace(data=callback, answer=AsyncMock())
+    query = page_query(callback)
     context = SimpleNamespace(bot=SimpleNamespace())
     user = SimpleNamespace(id=42)
     session = SimpleNamespace(id="s1")
@@ -94,7 +100,7 @@ async def test_pagination_wraps_cyclically(
 async def test_answer_pagination_includes_user_request_pages(
     monkeypatch: pytest.MonkeyPatch, callback: str, current: int, expected: int
 ) -> None:
-    query = SimpleNamespace(data=callback, answer=AsyncMock())
+    query = page_query(callback)
     context = SimpleNamespace(bot=SimpleNamespace())
     user = SimpleNamespace(id=42)
     session = SimpleNamespace(id="s1")
@@ -125,7 +131,7 @@ async def test_answer_pagination_includes_user_request_pages(
 async def test_answer_pagination_navigates_requests_without_model_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    query = SimpleNamespace(data=CB_PG_NEXT, answer=AsyncMock())
+    query = page_query(CB_PG_NEXT)
     context = SimpleNamespace(bot=SimpleNamespace())
     user = SimpleNamespace(id=42)
     session = SimpleNamespace(id="s1")
@@ -156,7 +162,7 @@ async def test_answer_pagination_navigates_requests_without_model_text(
 async def test_jump_always_targets_latest_page_even_with_tool_tail(
     monkeypatch: pytest.MonkeyPatch, answer_only: bool
 ) -> None:
-    query = SimpleNamespace(data=CB_PG_JUMP, answer=AsyncMock())
+    query = page_query(CB_PG_JUMP)
     context = SimpleNamespace(bot=SimpleNamespace())
     user = SimpleNamespace(id=42)
     session = SimpleNamespace(id="s1")
@@ -189,7 +195,7 @@ async def test_jump_always_targets_latest_page_even_with_tool_tail(
 async def test_pagination_cancels_new_session_flow_before_showing_active_card(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    query = SimpleNamespace(data=CB_PG_NEXT, answer=AsyncMock())
+    query = page_query(CB_PG_NEXT)
     context = SimpleNamespace(
         bot=SimpleNamespace(),
         user_data={STATE_KEY: "browsing_directory", BROWSE_PATH_KEY: "/tmp/project"},

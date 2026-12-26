@@ -485,12 +485,14 @@ def build_footer_keyboard(
                 page_idx, total_pages = card_page_info(
                     get_card_state(user_id, active), user_id
                 )
+            owner = active.id if active is not None else ""
             pag_row: list[InlineKeyboardButton] = [
-                InlineKeyboardButton("◀", callback_data=CB_PG_PREV),
+                InlineKeyboardButton("◀", callback_data=f"{CB_PG_PREV}:{owner}"),
                 InlineKeyboardButton(
-                    f"{page_idx + 1}/{total_pages}", callback_data=CB_PG_JUMP
+                    f"{page_idx + 1}/{total_pages}",
+                    callback_data=f"{CB_PG_JUMP}:{owner}",
                 ),
-                InlineKeyboardButton("▶", callback_data=CB_PG_NEXT),
+                InlineKeyboardButton("▶", callback_data=f"{CB_PG_NEXT}:{owner}"),
             ]
             rows.append(pag_row)
         top = _footer_top_row(user_id, is_busy=is_busy)

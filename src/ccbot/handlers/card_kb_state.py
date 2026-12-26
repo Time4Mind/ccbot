@@ -13,7 +13,7 @@ from ..session import Session, session_manager
 from .card_model import (
     CardState,
 )
-from .kb_mode import build_kb_mode_keyboard
+from .kb_mode import build_kb_mode_keyboard, discard_picker
 
 from .card_registry import (
     _cards,
@@ -164,6 +164,8 @@ async def exit_kb_mode(
         from ..opencode_picker import discard
 
         discard(user_id, sess.window_id)
+    if sess.backend == "codex":
+        discard_picker(user_id, sess.window_id)
     state = _cards.get((user_id, sess.id))
     if state is None:
         return

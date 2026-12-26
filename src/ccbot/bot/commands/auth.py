@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 # One notice per bot lifetime per credential deadline — re-notifying on every
 # failing event would bury the chat while every session is erroring out.
-_notified_walls: set[float] = set()
+_notified_walls: set[tuple[int, str, float]] = set()
 _codex_watchers: set[asyncio.Task[None]] = set()
 _codex_storage_mismatch_notified: set[int] = set()
 
@@ -344,28 +344,40 @@ async def _restore_working_surface(bot: Bot, user_id: int) -> None:
         session_manager.set_last_switcher_msg(user_id, sent.message_id)
 
 
-async def notify_auth_expired(bot: Bot, user_id: int) -> None:
+async def notify_auth_expired(
+    bot: Bot, user_id: int, *, backend: str = "claude"
+) -> None:
     """Tell the user the login is gone and offer the 🔐 button. Deduped."""
-    state = credentials_state()
-    wall = state.refresh_expires_at or 0.0
-    if wall in _notified_walls:
+    wall = (
+        (credentials_state().refresh_expires_at or 0.0) if backend == "claude" else 0.0
+    )
+    key = user_id, backend, wall
+    if key in _notified_walls:
         logger.debug("auth-expired notice already sent for wall=%s", wall)
         return
-    _notified_walls.add(wall)
+    _notified_walls.add(key)
     logger.info(
         "auth_expired_notice user=%d wall=%s",
         user_id,
-        _fmt_deadline(state.refresh_expires_at),
+        _fmt_deadline(wall),
         extra={
             "event": "auth_expired_notice",
             "user_id": user_id,
-            "wall": state.refresh_expires_at,
+            "wall": wall,
+            "backend": backend,
         },
     )
     keyboard = InlineKeyboardMarkup(
-        [[InlineKeyboardButton(t(user_id, "btn.login"), callback_data=CB_AUTH_LOGIN)]]
+        [
+            [
+                InlineKeyboardButton(
+                    t(user_id, "btn.login"), callback_data=f"{CB_AUTH_LOGIN}:{backend}"
+                )
+            ]
+        ]
     )
-    await safe_send(bot, user_id, t(user_id, "auth.expired"), reply_markup=keyboard)
+    text_key = "auth.codex.expired" if backend == "codex" else "auth.expired"
+    await safe_send(bot, user_id, t(user_id, text_key), reply_markup=keyboard)
 
 
 async def _check_zcode_auth(bot: Bot, user_id: int) -> bool:

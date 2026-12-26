@@ -44,6 +44,14 @@ def enqueue_saved(request: InputRequest, application: Any) -> asyncio.Future[boo
         and (update.message.text or "").startswith("/")
         else request.kind
     )
+    # A picker confirmation is handled immediately, never replayed. A dot
+    # saved behind earlier work must remain literal even on a different UI.
+    if (
+        kind == "command"
+        and update.message
+        and (update.message.text or "").strip() == "."
+    ):
+        kind = "literal_dot"
     return enqueue_inbound(
         request.user_id,
         request.window_id,

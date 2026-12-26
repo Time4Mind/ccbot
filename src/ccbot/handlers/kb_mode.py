@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
+from collections import OrderedDict
 from dataclasses import dataclass
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -48,6 +50,50 @@ class PickerOption:
 class PickerMenu:
     options: tuple[PickerOption, ...]
     cursor_index: int
+
+    def screen(self, prompt: str) -> tuple[str, ...]:
+        # A cursor movement does not create a new list of choices.
+        return (prompt.strip().partition("\n")[0], *(o.label for o in self.options))
+
+
+@dataclass
+class PickerBinding:
+    session_id: str
+    window_id: str
+    screen: tuple[str, ...]
+    token: str
+    busy: bool = False
+
+
+_bindings: OrderedDict[tuple[int, str], PickerBinding] = OrderedDict()
+
+
+def discard_picker(user_id: int, window_id: str) -> None:
+    _bindings.pop((user_id, window_id), None)
+
+
+def resolve_picker(user_id: int, token: str) -> PickerBinding | None:
+    for (owner, _), binding in _bindings.items():
+        if owner == user_id and binding.token == token:
+            return binding
+    return None
+
+
+def _picker_target(user_id: int, window_id: str, screen: tuple[str, ...]) -> str:
+    from ..session import session_manager
+
+    sess = session_manager.find_session_by_window(window_id)
+    if sess is None or sess.backend != "codex":
+        return window_id
+    key = user_id, window_id
+    binding = _bindings.get(key)
+    if not binding or binding.session_id != sess.id or binding.screen != screen:
+        binding = PickerBinding(sess.id, window_id, screen, secrets.token_hex(8))
+        _bindings[key] = binding
+    _bindings.move_to_end(key)
+    if len(_bindings) > 256:
+        _bindings.popitem(last=False)
+    return "~" + binding.token
 
 
 _PICKER_TITLE_RE = re.compile(
@@ -291,11 +337,12 @@ def build_kb_mode_keyboard(
         return native_keyboard
     picker = parse_picker_menu(prompt_content, ui_name)
     if picker is not None:
+        target = _picker_target(user_id, window_id, picker.screen(prompt_content))
         rows = [
             [
                 InlineKeyboardButton(
                     f"{'✓ ' if option.selected else ''}{option.label}"[:64],
-                    callback_data=f"{CB_ASK_PICK}{index}:{window_id}"[:64],
+                    callback_data=f"{CB_ASK_PICK}{index}:{target}"[:64],
                 )
             ]
             for index, option in enumerate(picker.options)
@@ -303,6 +350,7 @@ def build_kb_mode_keyboard(
         rows.append([kb(t(user_id, "btn.cancel"), CB_ASK_ESC)])
         return InlineKeyboardMarkup(rows)
 
+    discard_picker(user_id, window_id)
     rows: list[list[InlineKeyboardButton]] = []
     vertical_only = ui_name == "RestoreCheckpoint"
     rows.append(

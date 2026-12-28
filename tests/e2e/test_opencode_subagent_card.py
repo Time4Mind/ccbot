@@ -16,9 +16,18 @@ from harness import USER_ID, seed_session
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("legacy_writer", [False, True])
+@pytest.mark.parametrize(
+    "writer,sid",
+    [
+        ("child", "aa000002"),
+        ("legacy_child", "aa000001"),
+        ("legacy_codex", "aa000003"),
+        ("legacy_claude", "aa000004"),
+    ],
+)
 async def test_final_reaches_card_after_subagent_without_new_prompt(
-    legacy_writer,
+    writer,
+    sid,
     fake_tmux,
     fake_bot,
     no_card_lag,
@@ -47,7 +56,7 @@ async def test_final_reaches_card_after_subagent_without_new_prompt(
     fake_tmux.add_window(window, name="test", cwd=str(tmp_path))
     owner = seed_session(
         session_manager,
-        sid=("aa000001" if legacy_writer else "aa000002"),
+        sid=sid,
         name="test",
         window_id=window,
         workdir=str(tmp_path),
@@ -88,11 +97,20 @@ async def test_final_reaches_card_after_subagent_without_new_prompt(
     submit(root)
     await poll()
     original = mapping.read_bytes()
-    if legacy_writer:
+    if writer == "legacy_child":
         raw = json.loads(original)
         raw["ccbot:@151"].update(
             session_id=nested,
             transcript_path=str(ensure_projection(nested, str(tmp_path))),
+        )
+        mapping.write_text(json.dumps(raw))
+    elif writer.startswith("legacy_"):
+        raw = json.loads(original)
+        raw["ccbot:@151"].update(
+            backend=writer.removeprefix("legacy_"),
+            cwd=str(tmp_path / "subproject"),
+            session_id="550e8400-e29b-41d4-a716-446655440000",
+            transcript_path=str(tmp_path / "foreign.jsonl"),
         )
         mapping.write_text(json.dumps(raw))
     else:
@@ -119,7 +137,8 @@ async def test_final_reaches_card_after_subagent_without_new_prompt(
     await poll()
     await poll()
     assert owner.claude_session_id == root
-    assert json.loads(mapping.read_text())["ccbot:@151"]["session_id"] == root
+    assert owner.backend == "opencode"
+    assert json.loads(mapping.read_text()) == json.loads(original)
     texts = [message.text for message in fake_bot.sent_messages]
     assert sum(t.count("Parent final") for t in texts) == 1
     assert all("Private child answer" not in t for t in texts)

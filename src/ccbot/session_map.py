@@ -135,14 +135,20 @@ class SessionMapMixin:
             if not window_id:
                 continue
             valid_wids.add(window_id)
-            if info.get("backend") == "opencode" and self.find_session_by_window(
-                window_id
+            owner = self.find_session_by_window(window_id)
+            if owner and (
+                owner.backend == "opencode" or info.get("backend") == "opencode"
             ):
                 from .session_map_store import reconcile_opencode_entry
 
                 try:
                     binding = await asyncio.to_thread(
-                        reconcile_opencode_entry, config.session_map_file, key, info
+                        reconcile_opencode_entry,
+                        config.session_map_file,
+                        key,
+                        info,
+                        owner_id=owner.claude_session_id,
+                        owner_cwd=owner.workdir,
                     )
                 except (OSError, ValueError):
                     retry = True

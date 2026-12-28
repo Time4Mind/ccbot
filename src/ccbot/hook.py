@@ -78,7 +78,7 @@ def _opencode_publishes_from_pane(tty: str, publisher: int) -> bool:
 
 
 def _codex_transcript_matches(path_str: str, session_id: str) -> bool:
-    """Reject a Codex hook whose id disagrees with rollout metadata."""
+    """Only interactive rollouts can own the pane, even with a matching ID."""
     if not path_str:
         return False
     try:
@@ -94,9 +94,14 @@ def _codex_transcript_matches(path_str: str, session_id: str) -> bool:
                 if row.get("type") != "session_meta":
                     continue
                 payload = row.get("payload")
+                if not isinstance(payload, dict) or payload.get("id") != session_id:
+                    return False
+                # Older CLI rollouts omitted source. exec and spawned agents
+                # inherit TMUX_PANE but never own the interactive session.
+                source = payload.get("source")
                 return (
-                    isinstance(payload, dict)
-                    and str(payload.get("id") or "") == session_id
+                    source in (None, "cli")
+                    and payload.get("originator") != "codex_exec"
                 )
     except OSError:
         return False
@@ -398,11 +403,20 @@ def _process_hook_event(backend: str | None = None) -> None:
                             "Failed to read existing session_map, starting fresh"
                         )
 
+                # A nested CLI can lose CCBOT_AGENT_BACKEND and even be
+                # misidentified as Claude. Check the owner under the map lock.
+                existing = session_map.get(session_window_key)
+                if (
+                    detected_backend != "opencode"
+                    and existing
+                    and existing.get("backend") == "opencode"
+                ):
+                    return
                 if detected_backend == "codex" and not _codex_transcript_matches(
                     transcript_path, session_id
                 ):
                     logger.warning(
-                        "Ignoring Codex hook with mismatched rollout: id=%s path=%s",
+                        "Ignoring non-interactive or mismatched Codex rollout: id=%s path=%s",
                         session_id,
                         transcript_path,
                     )

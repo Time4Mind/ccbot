@@ -76,19 +76,30 @@ def remove_session_map_entries(map_file: Path, session_id: str) -> list[str]:
 
 
 def reconcile_opencode_entry(
-    map_file: Path, key: str, observed: dict[str, str]
+    map_file: Path,
+    key: str,
+    observed: dict[str, str],
+    *,
+    owner_id: str = "",
+    owner_cwd: str = "",
 ) -> dict[str, str] | None:
-    """Heal a child row left by an older hook without clobbering a newer bind."""
+    """Heal a child or foreign hook row without clobbering a newer bind."""
     from .opencode_store import root_session_id
     from .opencode_session_io import ensure_projection
 
-    sid, cwd = observed.get("session_id"), observed.get("cwd")
+    foreign = observed.get("backend") != "opencode"
+    if foreign:
+        # Older hooks could replace both the ID and the directory. Only the
+        # managed window's previously verified root can restore this binding.
+        sid, cwd = owner_id, owner_cwd
+    else:
+        sid, cwd = observed.get("session_id"), observed.get("cwd")
     if not sid or not cwd:
         return None
     root = root_session_id(sid, cwd)
-    if root is None:
+    if root is None or (foreign and root != sid):
         return None
-    if root == sid:
+    if not foreign and root == sid:
         return observed
 
     with map_file.with_suffix(".lock").open("a+") as lock:
@@ -106,6 +117,8 @@ def reconcile_opencode_entry(
             return None
         repaired = {
             **observed,
+            "backend": "opencode",
+            "cwd": cwd,
             "session_id": root,
             "transcript_path": str(ensure_projection(root, cwd)),
         }

@@ -142,10 +142,14 @@ class TestHookMainValidation:
         )
         assert not (tmp_path / "session_map.json").exists()
 
+    @pytest.mark.parametrize(
+        "metadata", [{}, {"source": "cli", "originator": "codex-tui"}]
+    )
     def test_codex_hook_records_backend_and_transcript(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path, metadata
     ) -> None:
         monkeypatch.setenv("CCBOT_DIR", str(tmp_path))
+        monkeypatch.delenv("CCBOT_AGENT_BACKEND", raising=False)
         monkeypatch.setattr(
             "ccbot.hook.subprocess.run",
             lambda *_args, **_kwargs: subprocess.CompletedProcess(
@@ -158,7 +162,10 @@ class TestHookMainValidation:
             json.dumps(
                 {
                     "type": "session_meta",
-                    "payload": {"id": "550e8400-e29b-41d4-a716-446655440000"},
+                    "payload": {
+                        "id": "550e8400-e29b-41d4-a716-446655440000",
+                        **metadata,
+                    },
                 }
             )
             + "\n"
@@ -176,6 +183,42 @@ class TestHookMainValidation:
         stored = json.loads((tmp_path / "session_map.json").read_text())
         assert stored["ccbot:@7"]["backend"] == "codex"
         assert stored["ccbot:@7"]["transcript_path"] == str(transcript)
+
+    @pytest.mark.parametrize("event", ["SessionStart", "UserPromptSubmit"])
+    @pytest.mark.parametrize(
+        "backend,source",
+        [("codex", "exec"), ("codex", {"subagent": "review"}), ("claude", None)],
+    )
+    def test_nested_hook_cannot_claim_pane(
+        self, monkeypatch, tmp_path, event, backend, source
+    ):
+        monkeypatch.setenv("CCBOT_DIR", str(tmp_path))
+        monkeypatch.delenv("CCBOT_AGENT_BACKEND", raising=False)
+        monkeypatch.setattr(
+            "ccbot.hook.subprocess.run",
+            lambda *a, **kw: subprocess.CompletedProcess([], 0, "ccbot::@7:project\n"),
+        )
+        mapping = tmp_path / "session_map.json"
+        original = {"ccbot:@7": {"backend": "opencode", "session_id": "ses_root"}}
+        mapping.write_text(json.dumps(original))
+        sid = "550e8400-e29b-41d4-a716-446655440000"
+        transcript = tmp_path / f".{backend}" / "rollout.jsonl"
+        transcript.parent.mkdir()
+        meta = {"type": "session_meta", "payload": {"id": sid, "source": source}}
+        transcript.write_text(json.dumps(meta) + "\n")
+        payload = dict(
+            session_id=sid,
+            cwd=str(tmp_path),
+            transcript_path=str(transcript),
+            hook_event_name=event,
+        )
+        self._run_hook_main(monkeypatch, payload, tmux_pane="%1")
+        assert json.loads(mapping.read_text()) == original
+        if backend == "codex":
+            # A background run must not win the race to bind an empty window either.
+            mapping.unlink()
+            self._run_hook_main(monkeypatch, payload, tmux_pane="%1")
+            assert not mapping.exists()
 
     def test_codex_hook_rejects_id_that_disagrees_with_rollout(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path

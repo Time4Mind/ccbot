@@ -124,11 +124,9 @@ def normalize_prompt(text: str) -> str:
 
 def received(checkpoint: dict[str, Any], payload: str, *, photo: bool) -> bool:
     expected = normalize_prompt(payload)
-    # Telegram photos can be forwarded as a caption and a local inbox path,
-    # which OpenCode records as plain text rather than a native attachment.
-    accepts_text = not photo or bool(
-        re.search(r"(?:^|\n\n)\.ccbot-inbox/[^/\n]+$", expected)
-    )
+    caption, _, inbox_path = expected.rpartition("\n\n")
+    is_inbox = re.fullmatch(r"\.ccbot-inbox/[^/\r\n]+", inbox_path) is not None
+    accepts_text = not photo or is_inbox
     try:
         session_id = checkpoint.get("session_id")
         if not session_id:
@@ -161,7 +159,7 @@ def received(checkpoint: dict[str, Any], payload: str, *, photo: bool) -> bool:
             for row in db.execute(query, params):
                 parts = db.execute(
                     "SELECT json_extract(data,'$.type') AS kind, json_extract(data,'$.text') AS text, "
-                    "json_extract(data,'$.mime') AS mime, json_extract(data,'$.source.path') AS path "
+                    "json_extract(data,'$.source.path') AS path "
                     "FROM part WHERE session_id=? AND message_id=? "
                     "AND NOT coalesce(json_extract(data,'$.synthetic'),0) ORDER BY time_created,rowid",
                     (session_id, row["id"]),
@@ -174,13 +172,16 @@ def received(checkpoint: dict[str, Any], payload: str, *, photo: bool) -> bool:
                     if accepts_text and text == expected:
                         return True
                     continue
-                if len(files) != 1 or not (files[0]["mime"] or "").startswith("image/"):
+                if not is_inbox or len(files) != 1 or files[0]["path"] != inbox_path:
                     continue
-                path = files[0]["path"]
-                if not isinstance(path, str) or not path.startswith(".ccbot-inbox/"):
-                    continue
-                marker = re.search(r"\[Image [1-9][0-9]*\]$", text)
-                if marker and text[: marker.start()] + path == expected:
+                # The file part proves identity. OpenCode may keep the path,
+                # omit it or replace it with a marker such as [PDF 1].
+                prefix, _, marker = text.rpartition("\n\n")
+                if marker == inbox_path or re.fullmatch(
+                    r"\[[^\[\]\r\n]+ [1-9][0-9]*\]", marker
+                ):
+                    text = prefix
+                if text == caption:
                     return True
     except (KeyError, OSError, ValueError):
         pass

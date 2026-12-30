@@ -563,19 +563,107 @@ async def test_waiting_for_opencode_keeps_previous_card_updates_visible(
 
 
 def record_image(db, mid, path, caption="", *, marker="[Image 1]", session="ses_input"):
+    text = (caption + "\n\n" if caption else "") + marker
+    record_file(db, mid, path, text, "image/jpeg", session=session)
+
+
+def record_file(db, mid, path, text, mime, *, session="ses_input"):
     db.execute(
         "INSERT INTO message VALUES (?,?,1,1,?)",
         (mid, session, json.dumps({"role": "user"})),
     )
-    parts = [{"type": "text", "text": (caption + "\n\n" if caption else "") + marker}]
+    parts = [{"type": "text", "text": text}] if text else []
     if path:
-        parts.append({"type": "file", "mime": "image/jpeg", "source": {"path": path}})
+        parts.append({"type": "file", "mime": mime, "source": {"path": path}})
     for i, part in enumerate(parts):
         db.execute(
             "INSERT INTO part VALUES (?,?,?,1,1,?)",
             (f"{mid}-{i}", mid, session, json.dumps(part)),
         )
     db.commit()
+
+
+@pytest.mark.asyncio
+async def test_pdf_queue_releases_on_native_receipt(native_input, monkeypatch):
+    from ccbot import opencode_input
+
+    monkeypatch.setattr(opencode_input, "_capture", AsyncMock(return_value=IDLE))
+    monkeypatch.setattr(
+        tmux_input_transport, "zcode_process_is_running", AsyncMock(return_value=True)
+    )
+    paths = [f".ccbot-inbox/{i}.pdf" for i in range(7)]
+    sent = []
+
+    async def submit(path):
+        async def paste(begin_paste):
+            assert begin_paste()
+            sent.append(path)
+            record_file(native_input, path, path, "[PDF 1]", "application/pdf")
+            return True
+
+        return await opencode_input.submit("@7", path, paste)
+
+    batch = asyncio.gather(*(submit(path) for path in paths))
+    assert all(await asyncio.wait_for(batch, 2))
+    assert sent == paths
+
+
+def test_document_marker_does_not_count_as_caption(native_input):
+    from ccbot.opencode_receipt import native_checkpoint, received
+
+    checkpoint = native_checkpoint("@7")
+    path = ".ccbot-inbox/raw"
+    record_file(native_input, "m", path, "[File 1]", None)
+    assert not received(checkpoint, f"[File 1]\n\n{path}", photo=False)
+    record_file(native_input, "n", path, "[File 1]\n\n[File 2]", None)
+    assert received(checkpoint, f"[File 1]\n\n{path}", photo=False)
+
+
+@pytest.mark.parametrize(
+    ("name", "mime", "stored"),
+    [
+        ("report.pdf", "application/pdf", "Проверь\n\n[PDF 2]"),
+        ("data.zip", "application/zip", "Проверь\n\n[File 12]"),
+        ("clip.ogg", "audio/ogg", "Проверь\n\n[Audio 1]"),
+        ("blob", None, "Проверь"),
+        ("notes.txt", "text/plain", "Проверь\n\n.ccbot-inbox/notes.txt"),
+    ],
+)
+def test_document_receipt_after_restart(native_input, tmp_path, name, mime, stored):
+    from ccbot.input_recovery import InputRecovery, InputRequest
+    from ccbot.opencode_receipt import native_checkpoint
+
+    path = f".ccbot-inbox/{name}"
+    record_file(native_input, "old", path, stored, mime)
+    recovery = InputRecovery(tmp_path / "inputs.json")
+    recovery.records["r"] = InputRequest(
+        "r",
+        42,
+        3,
+        "s1",
+        "@7",
+        "document",
+        {},
+        prepared=f"Проверь\n\n{path}",
+        state="unknown",
+        checkpoint={
+            "backend": "opencode",
+            "path": "",
+            "offset": 0,
+            "native": native_checkpoint("@7"),
+        },
+    )
+    recovery.save()
+    restored = InputRecovery(recovery.path)
+    restored.load()
+    request = restored.records["r"]
+    record_file(native_input, "other", path, stored, mime, session="other")
+    record_file(native_input, "wrong-file", path + ".bak", stored, mime)
+    record_file(native_input, "wrong-caption", path, "Другое\n\n[File 1]", mime)
+    record_file(native_input, "marker-only", None, "Проверь\n\n[File 1]", mime)
+    assert not restored.reconcile(request) and request.state == "unknown"
+    record_file(native_input, "late", path, stored, mime)
+    assert restored.reconcile(request) and request.confirmed
 
 
 def record_inbox_prompt(db, mid, text, *, session="ses_input", at=1):
